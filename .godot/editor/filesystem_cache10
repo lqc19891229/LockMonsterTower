@@ -1,0 +1,12 @@
+63f7b34db8d8cdea90c76aacccf841ec
+::res://::1797343131
+icon.svg::CompressedTexture2D::7645593949069925474::1797343108::1797343132::1::::<><><>0<>0<>6e5d0b37e6528514439ccb34bd0fd177<>res://.godot/imported/icon.svg-218a8f2b3041327d8a5756f3a245f83b.ctex::
+README.md::TextFile::-1::1797343108::0::1::::<><><>0<>0<><>::
+::res://scenes/::1797343108
+Main.tscn::PackedScene::-1::1797343108::0::1::::<><><>0<>0<><>::res://scripts/main.gd
+::res://scripts/::1797343108
+battle.gd::GDScript::4892321282254030048::1797343108::0::1::::<>RefCounted<><>0<>0<><>::
+game_data.gd::GDScript::1064906217992216703::1797343108::0::1::::<>RefCounted<><>0<>0<><>::
+main.gd::GDScript::681465972030912122::1797343108::0::1::::<>Control<><>0<>0<><>::
+::res://tests/::1797343108
+smoke.gd::GDScript::3315223543016262278::1797343108::0::1::::<>SceneTree<><>0<>0<><>::
