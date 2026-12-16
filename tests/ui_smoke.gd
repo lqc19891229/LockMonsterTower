@@ -9,6 +9,12 @@ func check(condition: bool,label: String) -> void:
 	if not condition:
 		failures+=1
 
+func _button_state(main: Control, action: String) -> int:
+	for button in main.buttons:
+		if button.action == action:
+			return 1 if button.enabled else 0
+	return -1
+
 func _run() -> void:
 	var main = load("res://scenes/Main.tscn").instantiate()
 	root.add_child(main)
@@ -17,8 +23,16 @@ func _run() -> void:
 	check(not main.prediction.is_empty(),"scene displays cached preview")
 	var u: MonsterInstance = main.game.waiting[0]
 	main.selected_id=u.instance_id
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main, "shift_front") == 0 and _button_state(main, "shift_back") == 0 and _button_state(main, "recall") == 0 and _button_state(main, "recycle") == 1,"waiting selection draws inspector with formation controls disabled")
 	main._deploy(0)
 	check(u.floor_index==0,"select and deploy")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main, "shift_front") == 0 and _button_state(main, "shift_back") == 0 and _button_state(main, "recall") == 1 and _button_state(main, "recycle") == 0,"deployed selection draws inspector with recall enabled")
 	var second: MonsterInstance=main.game.waiting[0]
 	main.selected_id=second.instance_id
 	main._deploy(0)
@@ -30,8 +44,16 @@ func _run() -> void:
 	check(u.floor_index==1,"move unit")
 	main._action("recall")
 	check(u.floor_index==-1,"recall")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main, "recycle") == 1 and _button_state(main, "recall") == 0,"recalled selection draws waiting inspector")
 	main._action("generate")
 	check(main.selected_id==main.game.waiting.back().instance_id,"generate selects new candidate")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main, "recycle") == 1 and _button_state(main, "recall") == 0,"newly generated selection draws inspector")
 	var old_id: int=main.selected_id
 	main._action("recycle")
 	check(main.game.manager.get_monster(old_id)==null,"recycle")
