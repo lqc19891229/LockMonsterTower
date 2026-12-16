@@ -12,12 +12,11 @@ func _initialize() -> void:
 			if not battle.outcome.is_empty():
 				break
 			if battle.turn.phase==TurnManager.Phase.REWARD:
-				var choice := 0
-				for i in range(battle.upgrades.size()):
-					if battle.upgrades[i].id=="capacity":
-						choice=i
-						break
-				battle.choose_upgrade(choice)
+				var target_floor: int = int(battle.round_number/3.0)-1
+				var paths := ["guard","attack","capacity"]
+				var path: String = paths[(target_floor+seed_value-1)%paths.size()]
+				if not battle.choose_floor_upgrade(target_floor,path):
+					battle.choose_upgrade(0)
 			_deploy_available(battle)
 			while battle.generate():
 				_deploy_available(battle)
@@ -38,6 +37,13 @@ func _initialize() -> void:
 			if first.round!=played_round or last.round!=played_round or last.king.current_hp!=predicted.king_hp or first.kind!="stage" or last.stage!="结算完成" or last.sealed_floors!=predicted.sealed_floors or battle.manager.sealed_floors!=predicted.sealed_floors:
 				failures+=1
 				push_error("Replay round mismatch seed %d" % seed_value)
+			if predicted.floor_paths!=battle.manager.floor_paths or predicted.floor_levels!=battle.manager.floor_levels:
+				failures+=1
+				push_error("Floor path preview mismatch seed %d" % seed_value)
+			for f in range(Battle.FLOOR_COUNT):
+				if last.floors[f].upgrade!=battle.manager.floor_upgrade_state(f):
+					failures+=1
+					push_error("Floor path replay mismatch seed %d" % seed_value)
 			var viewed: Dictionary = {last.king.instance_id:last.king}
 			for unit in last.waiting:
 				viewed[unit.instance_id]=unit

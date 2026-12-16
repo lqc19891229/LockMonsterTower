@@ -234,7 +234,7 @@ func deployment_issue(id: int, floor_index: int) -> String:
 		return "永久封印"
 	if unit.floor_index == floor_index:
 		return "已驻守本层"
-	if manager.used_capacity(floor_index) + unit.data.capacity_cost > manager.capacity:
+	if manager.used_capacity(floor_index) + unit.data.capacity_cost > manager.floor_capacity(floor_index):
 		return "容量不足"
 	if qi < relocation_cost(unit):
 		return "妖力不足"
@@ -294,12 +294,13 @@ func _record_replay(message: String, kind: String = "stage", actor: MonsterInsta
 	var floor_views: Array[Dictionary] = []
 	for f in range(FLOOR_COUNT):
 		floor_views.append({"defenders":_copy_units(_defenders(f)), "heroes":_copy_units(get_enemies(f)),
-			"used":manager.used_capacity(f), "remains":remains[f], "sealed":is_floor_sealed(f)})
+			"used":manager.used_capacity(f), "remains":remains[f], "sealed":is_floor_sealed(f),
+			"upgrade":manager.floor_upgrade_state(f)})
 	replay_frames.append({"round":round_number, "stage":_replay_stage, "message":message, "kind":kind,
 		"actor":actor.instance_id if actor != null else -1, "target":target.instance_id if target != null else -1,
 		"hp_loss":hp_loss, "shield_loss":shield_loss, "target_dead":target != null and not target.alive,
 		"floors":floor_views, "waiting":_copy_units(waiting), "king":king.copy_state(), "qi":qi,
-		"capacity":manager.capacity, "kills":kills, "breakthroughs":breakthroughs, "sealed_floors":manager.sealed_floors.duplicate()})
+		"kills":kills, "breakthroughs":breakthroughs, "sealed_floors":manager.sealed_floors.duplicate()})
 
 func _stage_replay(stage: String, message: String) -> void:
 	_replay_stage = stage
@@ -445,7 +446,8 @@ func preview_round() -> Dictionary:
 	if not can_act:
 		return {}
 	var simulation = get_script().new()
-	simulation.manager.capacity = manager.capacity
+	simulation.manager.floor_paths.assign(manager.floor_paths)
+	simulation.manager.floor_levels.assign(manager.floor_levels)
 	simulation.manager.sealed_floors.assign(manager.sealed_floors)
 	simulation.manager.next_id = manager.next_id
 	simulation.manager.factory.database = manager.factory.database
@@ -481,7 +483,14 @@ func preview_round() -> Dictionary:
 	for unit in manager.monsters.values():
 		if not unit.alive and tracked[unit.instance_id].alive:
 			revived.append(unit.instance_id)
-	return {"units":results,"king_hp":simulation.king.current_hp,"outcome":simulation.outcome,"kills":simulation.kills-kills,"revived":revived,"sealed_floors":simulation.manager.sealed_floors.duplicate()}
+	return {"units":results,"king_hp":simulation.king.current_hp,"outcome":simulation.outcome,"kills":simulation.kills-kills,"revived":revived,"sealed_floors":simulation.manager.sealed_floors.duplicate(),
+		"floor_paths":simulation.manager.floor_paths.duplicate(),"floor_levels":simulation.manager.floor_levels.duplicate()}
+
+## 阵印是楼层效果，不写入个体基础攻击或永久攻击成长；巡天支援使用驻守层倍率。
+func effective_attack(unit: MonsterInstance) -> int:
+	if unit.is_hero or unit==king:
+		return unit.attack
+	return unit.attack + manager.path_level(unit.floor_index,"attack")*2
 
 func _act_defender(unit: MonsterInstance, f: int) -> void:
 	var targets := get_enemies(f)
@@ -501,7 +510,7 @@ func _act_defender(unit: MonsterInstance, f: int) -> void:
 		var target := skills.pick_target(unit, targets)
 		if target == null:
 			break
-		var damage := roundi(unit.attack * 1.15) if unit == king else unit.attack
+		var damage := roundi(unit.attack * 1.15) if unit == king else effective_attack(unit)
 		_direct_attack(unit, target, damage, target_floor, true, true)
 
 func _act_hero(hero: MonsterInstance, f: int) -> void:
@@ -552,6 +561,13 @@ func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int
 			amount = ceili(amount * 0.75)
 		if f == Data.GUARD_FLOOR and target.data.role == &"坦克":
 			amount = ceili(amount * 0.8)
+		# 铁壁阵仅保护当前存活前排。先处理原有百分比减伤，再处理阵印，最后扣护甲。
+		if not target.is_hero and target!=king and target.floor_index==f:
+			var guard_level := manager.path_level(f,"guard")
+			if guard_level>0:
+				var formation := _defenders(f)
+				if not formation.is_empty() and formation.front()==target:
+					amount = maxi(1,amount-guard_level*2)
 		var absorbed := mini(target.armor, amount)
 		target.armor -= absorbed
 		amount -= absorbed
@@ -640,10 +656,22 @@ func _next_round() -> void:
 func _prepare_rewards() -> void:
 	upgrades.clear()
 	var pool := Data.UPGRADES.duplicate()
-	pool = pool.filter(func(item): return (item.id != "capacity" or manager.capacity < 6) and (item.id != "summon" or spawn_cost > 4) and (item.id != "transport" or relocation_rate > MIN_RELOCATION_RATE))
+	pool = pool.filter(func(item): return (item.id != "summon" or spawn_cost > 4) and (item.id != "transport" or relocation_rate > MIN_RELOCATION_RATE))
 	for i in range(mini(3, pool.size())):
 		upgrades.append(pool.pop_at(manager.factory.rng.randi_range(0, pool.size()-1)))
 	turn.set_phase(TurnManager.Phase.REWARD)
+
+## 一次奖励只可投资一层一次，或领取一项妖王支援。禁止战斗时选择。
+func can_choose_floor_upgrade(floor_index: int, path: String) -> bool:
+	return turn.phase==TurnManager.Phase.REWARD and outcome.is_empty() and manager.can_specialize_floor(floor_index,path)
+
+func choose_floor_upgrade(floor_index: int, path: String) -> bool:
+	if not can_choose_floor_upgrade(floor_index,path) or not manager.specialize_floor(floor_index,path):
+		return false
+	_note("强化：%dF %s升至%d阶（%s）。" % [floor_index+1,Data.floor_specialization_name(path),manager.get_floor_level(floor_index),Data.floor_specialization_effect(path,manager.get_floor_level(floor_index))])
+	upgrades.clear()
+	_next_round()
+	return true
 
 func choose_upgrade(index: int) -> bool:
 	if turn.phase != TurnManager.Phase.REWARD or index < 0 or index >= upgrades.size():
@@ -651,14 +679,10 @@ func choose_upgrade(index: int) -> bool:
 	var choice: Dictionary = upgrades[index]
 	match choice.id:
 		"regen": regen += 4
-		"capacity": manager.capacity = mini(6, manager.capacity+1)
 		"king": king.heal(60)
 		"summon": spawn_cost = maxi(4, spawn_cost-2)
 		"transport": relocation_rate = maxi(MIN_RELOCATION_RATE,relocation_rate-1)
-		"armor":
-			for f in range(KING_FLOOR):
-				for unit in _defenders(f):
-					unit.armor += 8
+		_: return false
 	_note("强化：%s。" % choice.name)
 	upgrades.clear()
 	_next_round()
