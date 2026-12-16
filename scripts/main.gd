@@ -16,6 +16,7 @@ const ROW_H = 140.0
 var game = Battle.new()
 var font: Font
 var selected_floor := 0
+var reward_floor := 0
 var selected_id := -1
 var drag_id := -1
 var drag_start := Vector2.ZERO
@@ -56,6 +57,12 @@ func _finish_replay() -> void:
 	replay_index = -1
 	replay_clock = 0.0
 	game.replay_frames.clear()
+	if game.turn.phase==TurnManager.Phase.REWARD:
+		reward_floor=-1
+		for f in range(Battle.KING_FLOOR):
+			if not game.is_floor_sealed(f) and game.manager.get_floor_level(f)<MonsterManager.MAX_PATH_LEVEL:
+				reward_floor=f
+				break
 	var u: MonsterInstance = game.manager.get_monster(selected_id)
 	if u == null or not u.alive:
 		selected_id = -1
@@ -165,7 +172,11 @@ func _header() -> void:
 	_box(Rect2(0,0,1440,89),Color("202c28"))
 	draw_line(Vector2(0,87),Vector2(1440,87),GOLD.darkened(0.45),2)
 	_label(Vector2(24,34),"锁妖塔",30,GOLD)
-	_label(Vector2(26,62),"万妖之劫",14,MUTED)
+	var protector: MonsterInstance = frame.get("protector",game.manager.get_protector())
+	var subtitle := "万妖之劫"
+	if protector!=null:
+		subtitle = "护法：%s · %s" % [protector.data.display_name,"阵亡" if not protector.alive else ("候补" if protector.floor_index<0 else "%dF" % (protector.floor_index+1))]
+	_label(Vector2(26,62),subtitle,14,GOLD if protector!=null and protector.alive else MUTED,226)
 	_label(Vector2(260,30),"第 %02d 回合" % displayed_round,23,TEXT)
 	_label(Vector2(260,61),"入侵批次 %d/%d · %s" % [mini(displayed_round,Battle.MAX_BATCHES),Battle.MAX_BATCHES,"交锋" if _replaying() else "布阵" if _can_act() else "结算"],14,MUTED)
 	_label(Vector2(505,27),"妖王生命 %d/%d" % [displayed_king.current_hp,displayed_king.data.max_hp],15,GOLD)
@@ -203,6 +214,19 @@ func _displayed_boss() -> MonsterInstance:
 
 func _displayed_sealed(f: int) -> bool:
 	return _frame().floors[f].sealed if _replaying() else game.is_floor_sealed(f)
+
+func _displayed_upgrade(f: int) -> Dictionary:
+	return _frame().floors[f].upgrade if _replaying() else game.manager.floor_upgrade_state(f)
+
+func _displayed_attack(unit: MonsterInstance) -> int:
+	if not _replaying():
+		return game.effective_attack(unit)
+	var bonus: int = game.skills.armor_attack_bonus(unit)
+	if not unit.is_hero and unit.floor_index>=0 and unit.floor_index<Battle.KING_FLOOR:
+		var state := _displayed_upgrade(unit.floor_index)
+		if state.path=="attack" and not _displayed_sealed(unit.floor_index):
+			bonus += state.level*2
+	return unit.attack+bonus
 
 func _visible_units(units: Array, heroes: bool) -> Array:
 	var result: Array = units.slice(0,6)
@@ -274,13 +298,19 @@ func _draw_floor(f: int) -> void:
 	_label(Vector2(40,y+58),rule,13,VIOLET if sealed or predicted_seal else (GOLD if boss_here else MUTED),182)
 	var frame := _frame()
 	var used: int = frame.floors[f].used if _replaying() else game.manager.used_capacity(f)
-	var capacity: int = frame.get("capacity",game.manager.capacity)
+	var upgrade := _displayed_upgrade(f)
+	var capacity: int = upgrade.capacity
 	var bones: int = frame.floors[f].remains if _replaying() else game.remains[f]
 	_label(Vector2(40,y+81),"妖王专属" if is_core else ("封印锁定" if sealed else "容量 %d / %d" % [used,capacity]),14,VIOLET if sealed else (GOLD if is_core else GREEN))
 	if not is_core and not sealed:
 		for i in range(capacity):
 			_box(Rect2(40+i*23,y+88,18,7),GREEN if i<used else Color("35443b"),EDGE)
-	_label(Vector2(40,y+115),"勇者 %d" % heroes.size() if is_core else "勇者 %d · 遗骸 %d" % [heroes.size(),bones],13,RED if not heroes.is_empty() else MUTED)
+	if not is_core:
+		var upgrade_text := Data.floor_specialization_name(upgrade.path)
+		if upgrade.level>0:
+			upgrade_text += " · %d阶" % upgrade.level
+		_label(Vector2(40,y+110),upgrade_text,12,MUTED if sealed or upgrade.level==0 else GOLD,182)
+	_label(Vector2(40,y+126 if not is_core else y+115),"勇者 %d" % heroes.size() if is_core else "勇者 %d · 遗骸 %d" % [heroes.size(),bones],12,RED if not heroes.is_empty() else MUTED)
 	_box(Rect2(243,y+12,726,112),Color("281f2b") if sealed else Color("141f1c"))
 	_box(Rect2(617,y+12,352,112),Color("282021"))
 	var formation_label := "镇塔封印" if sealed else "妖阵 · 后 → 前"
@@ -335,9 +365,9 @@ func _unit_token(u: MonsterInstance, r: Rect2) -> void:
 	if selected or active:
 		fill = fill.lightened(0.16)
 	var is_boss := u.data.monster_id==&"boss"
-	if is_boss:
+	if is_boss or u.data.is_protector:
 		fill=Color("554229")
-	_box(r,fill,GOLD if selected or active or is_boss else u.data.color.darkened(0.36))
+	_box(r,fill,GOLD if selected or active or is_boss or u.data.is_protector else u.data.color.darkened(0.36))
 	var medallion := r.position+Vector2(r.size.x*0.5,17)
 	draw_circle(medallion,14,u.data.color.darkened(0.63))
 	draw_arc(medallion,14,0,TAU,24,u.data.color,1.2,true)
@@ -347,10 +377,11 @@ func _unit_token(u: MonsterInstance, r: Rect2) -> void:
 	var name_text: String = u.data.display_name
 	var name_width := r.size.x-6
 	_label(r.position+Vector2(3,42),name_text,11,u.data.color,name_width)
-	var stats := "%d生 %d攻" % [u.current_hp,u.attack]
+	var attack := _displayed_attack(u)
+	var stats := "%d生 %d攻" % [u.current_hp,attack]
 	if u.data.attack_count > 1:
-		stats = "%d生 %d×%d" % [u.current_hp,u.attack,u.data.attack_count]
-	_label(r.position+Vector2(3,55),stats,10,TEXT,name_width)
+		stats = "%d生 %d×%d" % [u.current_hp,attack,u.data.attack_count]
+	_label(r.position+Vector2(3,55),stats,10,GOLD if attack>u.attack else TEXT,name_width)
 	_bar(Rect2(r.position+Vector2(3,59),Vector2(name_width,5)),float(u.current_hp)/u.data.max_hp,RED if u.is_hero else GREEN)
 	var result := _predicted(u)
 	var forecast := ""
@@ -370,6 +401,8 @@ func _unit_token(u: MonsterInstance, r: Rect2) -> void:
 		forecast += " 缚"
 	if int(u.statuses.get("poison",0)) > 0:
 		forecast += " 毒%d" % int(u.statuses.get("poison",0))
+	if int(u.statuses.get("bull_fury",0)) > 0:
+		forecast += " 怒%d" % int(u.statuses.get("bull_fury",0))
 	_label(r.position+Vector2(3,79),forecast,10,tint,name_width)
 	unit_rects[u.instance_id] = r
 
@@ -464,16 +497,20 @@ func _inspector() -> void:
 		_label(Vector2(1010,332),"选择妖怪后再部署。",13,MUTED)
 	elif u != null and u.alive:
 		_label(Vector2(1010,150),u.data.display_name,25,u.data.color)
-		_label(Vector2(1010,174),"%s · 容量%d · %s" % [u.data.role,u.data.capacity_cost,"候补" if u.floor_index<0 else "%dF" % (u.floor_index+1)],14,MUTED)
-		_label(Vector2(1010,202),"生命 %d/%d · 攻击 %d × %d · 护甲 %d" % [u.current_hp,u.data.max_hp,u.attack,u.data.attack_count,u.armor],14,TEXT,392)
+		_label(Vector2(1010,174),"%s · 容量%d · %s" % ["护法/坦克" if u.data.is_protector else u.data.role,u.data.capacity_cost,"候补" if u.floor_index<0 else "%dF" % (u.floor_index+1)],14,MUTED)
+		var attack := _displayed_attack(u)
+		var attack_text := "%d(+%d)" % [attack,attack-u.attack] if attack>u.attack else str(attack)
+		_label(Vector2(1010,202),"生命 %d/%d · 攻击 %s × %d · 护甲 %d" % [u.current_hp,u.data.max_hp,attack_text,u.data.attack_count,u.armor],14,TEXT,392)
 		_bar(Rect2(1010,210,391,8),float(u.current_hp)/u.data.max_hp,GREEN)
-		var y := 237.0
+		var y := 232.0
 		for id in u.data.skills:
 			_label(Vector2(1010,y),Data.SKILL_INFO.get(id,String(id)),12,TEXT,392)
-			y += 18
+			y += 16
 		var forecast := _predicted(u)
 		var desc := "候补可重新部署" if u.floor_index < 0 else "站位 %d · 结算后 %s" % [game.manager.get_floor_monsters(u.floor_index).find(u)+1, "阵亡" if not forecast.get("alive",true) else "HP %d · 护甲 %d" % [forecast.get("hp",u.current_hp),forecast.get("armor",u.armor)]]
-		_label(Vector2(1010,294),desc,13,RED if not forecast.get("alive",true) else MUTED,392)
+		if u.data.is_protector:
+			desc += " · 牛怒 %d/8" % game.skills.armor_attack_bonus(u)
+		_label(Vector2(1010,300),desc,13,RED if not forecast.get("alive",true) else MUTED,392)
 		# 候补没有阵型；使用显式类型化空数组，避免三元表达式产生普通 Array。
 		var formation: Array[MonsterInstance] = []
 		if u.floor_index >= 0:
@@ -483,20 +520,24 @@ func _inspector() -> void:
 		_button(Rect2(1109,310,94,34),"后移 [←]","shift_back",game.can_act and order>=0 and order<formation.size()-1)
 		var recall_label := "召回 -%d" % game.relocation_cost(u) if u.floor_index>=0 else "召回"
 		_button(Rect2(1208,310,94,34),recall_label,"recall",game.can_recall(u.instance_id))
-		_button(Rect2(1307,310,94,34),"炼化 +4","recycle",game.can_act and u.floor_index<0)
+		_button(Rect2(1307,310,94,34),"不可炼化" if u.data.is_protector else "炼化 +4","recycle",game.can_act and u.floor_index<0 and not u.data.is_protector)
 	else:
 		var f := selected_floor
 		_label(Vector2(1010,150),"%dF · %s" % [f+1,Data.FLOOR_NAMES[f]],25,Color(Data.FLOOR_COLORS[f]))
 		_label(Vector2(1010,176),"永久封印：无法部署、移入或复生" if game.is_floor_sealed(f) else ("妖王连续迎击·全体震波" if f==Battle.KING_FLOOR else Data.FLOOR_RULES[f]),15,VIOLET if game.is_floor_sealed(f) else MUTED,391)
-		_label(Vector2(1010,208),"当前敌情",17,RED)
+		if f<Battle.KING_FLOOR:
+			var state := _displayed_upgrade(f)
+			var effect := Data.floor_specialization_effect(state.path,state.level)
+			_label(Vector2(1010,198),"%s · %s" % [Data.floor_specialization_name(state.path),effect] if not game.is_floor_sealed(f) else "本层阵印已失效",13,GOLD if state.level>0 else MUTED,391)
+		_label(Vector2(1010,222),"当前敌情",17,RED)
 		var enemy_rows: Dictionary = {}
 		for enemy in game.get_enemies(f):
 			enemy_rows[enemy.data.display_name] = enemy_rows.get(enemy.data.display_name,0)+1
-		var y := 233.0
+		var y := 245.0
 		if enemy_rows.is_empty():
 			_label(Vector2(1010,y),"暂无入侵勇者",14,MUTED)
 		for name_key in enemy_rows:
-			if y>295:
+			if y>309:
 				break
 			var detail := ""
 			for info in Data.HEROES:
@@ -532,13 +573,13 @@ func _roster() -> void:
 			_center(r,"空位",14,Color("52626e"))
 			continue
 		var u := waiting[i]
-		_box(r,Color("343244") if selected_id==u.instance_id else PANEL,GOLD if selected_id==u.instance_id else EDGE)
+		_box(r,Color("343244") if selected_id==u.instance_id else (Color("493a29") if u.data.is_protector else PANEL),GOLD if selected_id==u.instance_id or u.data.is_protector else EDGE)
 		_box(Rect2(r.position,Vector2(r.size.x,3)),u.data.color)
-		_label(r.position+Vector2(8,21),"%s · 容量%d" % [u.data.role,u.data.capacity_cost],12,MUTED,134)
+		_label(r.position+Vector2(8,21),"%s · 容量%d" % ["护法" if u.data.is_protector else u.data.role,u.data.capacity_cost],12,MUTED,134)
 		_label(r.position+Vector2(8,45),u.data.display_name,19,u.data.color,134)
 		_label(r.position+Vector2(8,67),"生命 %d/%d" % [u.current_hp,u.data.max_hp],13,TEXT)
 		_label(r.position+Vector2(8,89),"攻击 %d × %d" % [u.attack,u.data.attack_count],13,TEXT)
-		_label(r.position+Vector2(8,113),"个体 #%d" % u.instance_id,11,MUTED)
+		_label(r.position+Vector2(8,113),"唯一护法 · 不可炼化" if u.data.is_protector else "个体 #%d" % u.instance_id,11,GOLD if u.data.is_protector else MUTED,134)
 		unit_hits.append({"rect":r,"id":u.instance_id,"hero":false,"floor":-1})
 	_button(Rect2(995,729,421,48),"催生妖怪 · %d妖力 [G]" % game.spawn_cost,"generate",_can_act() and game.qi>=game.spawn_cost and waiting.size()<Battle.MAX_WAITING,true)
 	_label(Vector2(995,804),"1–3F 部署免费 · 调防/召回 %d妖力/容量。" % game.relocation_rate,14,MUTED,421)
@@ -550,16 +591,48 @@ func _rewards() -> void:
 	buttons.clear()
 	unit_hits.clear()
 	_box(Rect2(0,0,1440,900),Color(0.04,0.06,0.08,0.80))
-	_box(Rect2(285,270,870,345),PANEL,GOLD)
-	_center(Rect2(285,286,870,55),"回合 %d · 防线强化" % game.round_number,29,GOLD)
-	_center(Rect2(285,342,870,28),"选择一项，随后进入下一回合。",16,MUTED)
-	for i in range(game.upgrades.size()):
-		var x := 305.0+i*278.0
-		var option: Dictionary = game.upgrades[i]
-		_box(Rect2(x,387,267,171),Color("263442"),EDGE)
-		_center(Rect2(x,401,267,46),option.name,23,TEXT)
-		_center(Rect2(x,448,267,27),option.desc,14,MUTED)
-		_button(Rect2(x+15,495,237,43),"选择强化","upgrade:%d" % i,true,true)
+	_box(Rect2(205,190,1030,510),PANEL,GOLD)
+	_center(Rect2(205,205,1030,50),"回合 %d · 塔阵强化" % game.round_number,29,GOLD)
+	_center(Rect2(205,259,1030,30),"选择楼层与发展方向，或领取妖王支援。本次只能选择一项。",16,MUTED)
+	for f in range(Battle.KING_FLOOR):
+		var x := 225.0+f*249.0
+		var state := _displayed_upgrade(f)
+		_button(Rect2(x,308,239,45),"%dF · %s" % [f+1,Data.FLOOR_NAMES[f]],"reward_floor:%d" % f,not game.is_floor_sealed(f),reward_floor==f)
+		var caption_text := "封印" if game.is_floor_sealed(f) else Data.floor_specialization_name(state.path)
+		if state.level>0 and not game.is_floor_sealed(f):
+			caption_text += " · %d阶" % state.level
+		_center(Rect2(x,358,239,27),caption_text,14,GOLD if reward_floor==f else MUTED)
+	_button(Rect2(972,308,239,45),"妖王支援","reward_floor:-1",not game.upgrades.is_empty(),reward_floor==-1)
+	_center(Rect2(972,358,239,27),"经济 / 妖王恢复",14,GOLD if reward_floor==-1 else MUTED)
+	var support := reward_floor<0
+	var options: Array = game.upgrades if support else game.get_floor_upgrade_options()
+	var state: Dictionary = {} if support else game.manager.floor_upgrade_state(reward_floor)
+	var card_width := minf(320.0,(986.0-12.0*maxi(0,options.size()-1))/maxi(1,options.size()))
+	for i in range(options.size()):
+		var x := 225.0+i*(card_width+12.0)
+		var option: Dictionary = options[i]
+		var enabled: bool = support or game.can_choose_floor_upgrade(reward_floor,option.id)
+		_box(Rect2(x,405,card_width,253),Color("263442") if enabled else Color("202a30"),GOLD.darkened(0.4) if enabled else EDGE)
+		_center(Rect2(x,418,card_width,45),option.name,25,TEXT if enabled else MUTED)
+		_center(Rect2(x,469,card_width,28),option.desc,13,MUTED)
+		var detail: String = ""
+		if not support:
+			var current_level: int = state.level if state.path==option.id else 0
+			if enabled:
+				detail = "选择后：%s" % Data.floor_specialization_effect(option.id,current_level+1)
+			elif game.is_floor_sealed(reward_floor):
+				detail="本层已经封印"
+			elif state.path==option.id:
+				detail="已达二阶上限"
+			else:
+				detail="本层已锁定其他方向"
+			_center(Rect2(x,503,card_width,30),detail,13,GOLD if enabled else MUTED)
+			_center(Rect2(x,540,card_width,27),option.hint,13,MUTED)
+		else:
+			_center(Rect2(x,521,card_width,30),"本次不强化楼层",14,MUTED)
+		var action := "upgrade:%d" % i if support else "floor_upgrade:%d:%s" % [reward_floor,option.id]
+		_button(Rect2(x+12,595,card_width-24,43),"选择强化" if enabled else "不可选择",action,enabled,enabled)
+	_center(Rect2(205,666,1030,25),"阵印首选锁定路线，最多二阶 · 只对所在楼层生效 · 封印后失效",13,MUTED)
 
 func _end_screen() -> void:
 	buttons.clear()
@@ -618,6 +691,17 @@ func _action(action: String) -> void:
 		elif action=="replay_speed":
 			replay_speed=1.0 if replay_speed>=4.0 else replay_speed*2.0
 		return
+	if action.begins_with("reward_floor:"):
+		var f := int(action.get_slice(":",1))
+		if game.turn.phase==TurnManager.Phase.REWARD and (f==-1 or (f>=0 and f<Battle.KING_FLOOR and not game.is_floor_sealed(f))):
+			reward_floor=f
+		return
+	if action.begins_with("floor_upgrade:"):
+		var f := int(action.get_slice(":",1))
+		if game.choose_floor_upgrade(f,action.get_slice(":",2)):
+			selected_floor=f
+			_refresh_prediction()
+		return
 	if action.begins_with("upgrade:"):
 		game.choose_upgrade(int(action.get_slice(":",1)))
 		_refresh_prediction()
@@ -642,6 +726,10 @@ func _action(action: String) -> void:
 		"recycle":
 			if game.recycle(selected_id):
 				selected_id = -1
+			else:
+				var unit: MonsterInstance=game.manager.get_monster(selected_id)
+				if unit!=null and unit.data.is_protector:
+					_show("护法是本局唯一核心，不能炼化。")
 		"restart": confirm_restart = true
 		"cancel_restart": confirm_restart = false
 		"reset_now":
@@ -649,6 +737,7 @@ func _action(action: String) -> void:
 			confirm_restart = false
 			selected_id = -1
 			selected_floor = 0
+			reward_floor = 0
 			selected_hero_id = -1
 			drag_id = -1
 			dragging = false

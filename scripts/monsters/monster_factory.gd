@@ -20,7 +20,7 @@ func random_template() -> MonsterData:
 	var weights := PackedFloat32Array()
 	var total := 0.0
 	for data in database.entries:
-		var weight := maxf(0.0, data.spawn_weight)
+		var weight := 0.0 if data.is_protector else maxf(0.0, data.spawn_weight)
 		weights.append(weight)
 		total += weight
 	if total <= 0.0:

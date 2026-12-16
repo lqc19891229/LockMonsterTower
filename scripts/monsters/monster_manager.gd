@@ -6,8 +6,13 @@ signal monster_deployed(id: int, floor_index: int)
 
 const MAX_WAITING = 6
 const DEPLOYABLE_FLOORS = 3
+const BASE_CAPACITY = 4
+const MAX_PATH_LEVEL = 2
+const FLOOR_PATHS = ["capacity", "guard", "attack"]
 var monsters: Dictionary[int, MonsterInstance] = {}
-var capacity: int = 4
+var protector_id: int = -1
+var floor_paths: Array[String] = ["", "", ""]
+var floor_levels: Array[int] = [0, 0, 0]
 var sealed_floors: Array[bool] = [false, false, false]
 var next_id: int = 1
 var factory := MonsterFactory.new()
@@ -19,8 +24,10 @@ func allocate_id() -> int:
 
 func reset(database: MonsterDatabase, seed_value: int) -> void:
 	monsters.clear()
+	protector_id = -1
 	sealed_floors.assign([false, false, false])
-	capacity = 4
+	floor_paths.assign(["", "", ""])
+	floor_levels.assign([0, 0, 0])
 	next_id = 1
 	factory.database = database
 	if seed_value < 0:
@@ -62,12 +69,67 @@ func generate(monster_id: StringName = &"") -> MonsterInstance:
 	if get_waiting_monsters().size() >= MAX_WAITING:
 		return null
 	var data := factory.random_template() if monster_id == &"" else factory.database.find(monster_id)
-	if data == null:
+	if data == null or data.is_protector:
 		return null
 	var unit := factory.create(data, allocate_id())
 	monsters[unit.instance_id] = unit
 	roster_changed.emit()
 	return unit
+
+## 护法独立于随机妖怪池，在本局只创建一次；阵亡依旧保留身份记录。
+func install_protector(data: MonsterData) -> MonsterInstance:
+	if data==null or not data.is_protector or protector_id>=0 or get_waiting_monsters().size()>=MAX_WAITING:
+		return null
+	var unit := factory.create(data,allocate_id())
+	protector_id=unit.instance_id
+	monsters[unit.instance_id]=unit
+	roster_changed.emit()
+	return unit
+
+func get_protector() -> MonsterInstance:
+	return get_monster(protector_id)
+
+func has_protector(monster_id: StringName) -> bool:
+	var unit := get_protector()
+	return unit!=null and unit.data.monster_id==monster_id
+
+func floor_paths_available() -> Array:
+	var result := FLOOR_PATHS.duplicate()
+	if has_protector(&"bull_king"):
+		result.append("bull_wall")
+	return result
+
+## 每层阵印独立存放，首选锁定路线，可升至二阶；封印后失效。
+func get_floor_path(floor_index: int) -> String:
+	return floor_paths[floor_index] if floor_index >= 0 and floor_index < DEPLOYABLE_FLOORS else ""
+
+func get_floor_level(floor_index: int) -> int:
+	return floor_levels[floor_index] if floor_index >= 0 and floor_index < DEPLOYABLE_FLOORS else 0
+
+func path_level(floor_index: int, path: String) -> int:
+	return get_floor_level(floor_index) if not is_floor_sealed(floor_index) and get_floor_path(floor_index)==path else 0
+
+func floor_capacity(floor_index: int) -> int:
+	if floor_index < 0 or floor_index >= DEPLOYABLE_FLOORS or is_floor_sealed(floor_index):
+		return 0
+	return BASE_CAPACITY + path_level(floor_index,"capacity")
+
+func floor_upgrade_state(floor_index: int) -> Dictionary:
+	return {"path":get_floor_path(floor_index),"level":get_floor_level(floor_index),"capacity":floor_capacity(floor_index)}
+
+func can_specialize_floor(floor_index: int, path: String) -> bool:
+	if floor_index < 0 or floor_index >= DEPLOYABLE_FLOORS or is_floor_sealed(floor_index) or path not in floor_paths_available():
+		return false
+	var current := get_floor_path(floor_index)
+	return (current.is_empty() or current==path) and get_floor_level(floor_index)<MAX_PATH_LEVEL
+
+func specialize_floor(floor_index: int, path: String) -> bool:
+	if not can_specialize_floor(floor_index,path):
+		return false
+	floor_paths[floor_index]=path
+	floor_levels[floor_index]+=1
+	roster_changed.emit()
+	return true
 
 func used_capacity(floor_index: int) -> int:
 	var used := 0
@@ -119,7 +181,7 @@ func move_monster(id: int, floor_index: int) -> bool:
 func _place(unit: MonsterInstance, floor_index: int) -> bool:
 	if floor_index < 0 or floor_index >= DEPLOYABLE_FLOORS or is_floor_sealed(floor_index) or is_floor_sealed(unit.floor_index):
 		return false
-	if used_capacity(floor_index) + unit.data.capacity_cost > capacity:
+	if used_capacity(floor_index) + unit.data.capacity_cost > floor_capacity(floor_index):
 		return false
 	var slot := _free_slot(floor_index)
 	if slot < 0:
@@ -146,7 +208,7 @@ func recall_monster(id: int) -> bool:
 
 func recycle_monster(id: int) -> bool:
 	var unit := get_monster(id)
-	if unit == null or not unit.alive or unit.floor_index != -1:
+	if unit == null or not unit.alive or unit.floor_index != -1 or unit.data.is_protector:
 		return false
 	monsters.erase(id)
 	roster_changed.emit()
@@ -157,7 +219,7 @@ func revive(unit: MonsterInstance, ratio: float) -> bool:
 		return false
 	if unit.floor_index < 0 or unit.floor_index >= DEPLOYABLE_FLOORS or is_floor_sealed(unit.floor_index):
 		return false
-	if used_capacity(unit.floor_index) + unit.data.capacity_cost > capacity:
+	if used_capacity(unit.floor_index) + unit.data.capacity_cost > floor_capacity(unit.floor_index):
 		return false
 	var slot := _free_slot(unit.floor_index)
 	if slot < 0:

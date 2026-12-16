@@ -9,8 +9,12 @@ const FLOOR_NAMES = ["山门", "毒雾窟", "聚魂台", "妖王殿"]
 const FLOOR_RULES = ["坦克承伤 -20%", "毒素叠加 +1", "复生生命 +50%", "妖王攻击 +15%"]
 const FLOOR_COLORS = ["8c9fac", "8ab88c", "ad92d3", "dab275"]
 const CATALOG = preload("res://data/monster_catalog.tres")
+const BULL_PROTECTOR = preload("res://data/protectors/bull_king.tres")
 const SKILL_INFO = {
 	&"armor_up": "护体：首次部署获得10护甲，每回合补充5（至多20）",
+	&"bull_armor": "大圣铁甲：初次部署15盾，交锋补6（最高24）",
+	&"bull_fury": "撼山：护甲每抵消1伤害+1怒（最多8），下次攻击释放",
+	&"bull_banner": "平天威势：每回合其他同层友军+3盾（最高20）",
 	&"guard_ally": "护主：分担其他友军一半攻击伤害",
 	&"hunt": "猎杀：击杀勇者，本局攻击+3",
 	&"poison": "毒牙：命中附加2层毒素，2F额外1层",
@@ -44,12 +48,35 @@ const HERO_FORMATIONS = [
 	{"name":"焚符阵", "kinds":[1,2], "threat":"耐久前排、后排群攻"},
 	{"name":"佛门护丹", "kinds":[3,4], "threat":"阻断复生、后排净化治疗"}
 ]
-# 无品质/功法：保留原型的回合内资源或防线强化。
+# 独立楼层发展路线。每层只能选中一条，本局最多二阶。
+const FLOOR_UPGRADES = [
+	{"id":"capacity", "name":"洞府阵", "desc":"本层容量每阶 +1", "hint":"适合多单位协作"},
+	{"id":"guard", "name":"铁壁阵", "desc":"前排承伤每阶 -2（至少1）", "hint":"适合保护后排输出"},
+	{"id":"attack", "name":"破军阵", "desc":"驻守妖怪每击每阶 +2", "hint":"适合连击与疾袭"}
+]
+const BULL_FLOOR_UPGRADE = {"id":"bull_wall","name":"玄牛铁壁阵","desc":"回合初前排护甲 +4/阶","hint":"牛魔王专属 · 护甲上限24"}
+# 妖王支援：保留经济与核心恢复选项，移除旧的全塔容量/护甲强化。
 const UPGRADES = [
 	{"id":"regen", "name":"聚气成海", "desc":"每回合额外恢复4妖力"},
-	{"id":"capacity", "name":"扩张洞府", "desc":"前三层容量+1（最高6）"},
 	{"id":"king", "name":"妖王复苏", "desc":"妖王恢复60生命"},
 	{"id":"summon", "name":"催生之术", "desc":"手动催生消耗-2（最低4）"},
-	{"id":"armor", "name":"镇塔结界", "desc":"所有已部署妖怪立即获得8护甲"},
 	{"id":"transport", "name":"缩地阵", "desc":"每点容量调防/召回费 -1"}
 ]
+
+static func floor_specialization_name(path: String) -> String:
+	if path==BULL_FLOOR_UPGRADE.id:
+		return BULL_FLOOR_UPGRADE.name
+	for option in FLOOR_UPGRADES:
+		if option.id==path:
+			return option.name
+	return "未强化"
+
+static func floor_specialization_effect(path: String, level: int) -> String:
+	if level<=0:
+		return "尚未选择发展方向"
+	match path:
+		"capacity": return "容量 +%d" % level
+		"guard": return "前排直接承伤 -%d" % (level*2)
+		"attack": return "每击攻击 +%d" % (level*2)
+		"bull_wall": return "回合初前排 +%d 护甲" % (level*4)
+	return "尚未选择发展方向"

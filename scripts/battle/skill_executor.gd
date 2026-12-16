@@ -2,16 +2,41 @@ class_name SkillExecutor
 extends RefCounted
 ## 技能只处理触发规则；伤害、死亡、复生和战斗阶段由 Battle 控制。
 
+const BULL_FURY_CAP = 8
+
+func grant_armor(unit: MonsterInstance, amount: int, cap: int) -> int:
+	if not unit.alive or amount<=0:
+		return 0
+	var old := unit.armor
+	unit.armor = maxi(old,mini(cap,old+amount))
+	return unit.armor-old
+
 func on_deployed(unit: MonsterInstance) -> void:
-	if unit.has_skill(&"armor_up") and not unit.armor_initialized:
-		unit.armor = 10
+	if unit.armor_initialized:
+		return
+	if unit.has_skill(&"bull_armor") or unit.has_skill(&"armor_up"):
+		unit.armor = maxi(unit.armor,15 if unit.has_skill(&"bull_armor") else 10)
 		unit.armor_initialized = true
+
+## 只记录真实吸收的护甲，不将生命、毒素或零伤害折算为怒。
+func on_armor_absorbed(unit: MonsterInstance, absorbed: int) -> void:
+	if absorbed>0 and unit.has_skill(&"bull_fury"):
+		unit.statuses["bull_fury"] = mini(BULL_FURY_CAP,armor_attack_bonus(unit)+absorbed)
+
+func armor_attack_bonus(unit: MonsterInstance) -> int:
+	return clampi(int(unit.statuses.get("bull_fury",0)),0,BULL_FURY_CAP) if unit.has_skill(&"bull_fury") else 0
+
+func consume_armor_attack_bonus(unit: MonsterInstance) -> void:
+	if unit.has_skill(&"bull_fury"):
+		unit.statuses["bull_fury"]=0
 
 func on_round_start(unit: MonsterInstance, allies: Array[MonsterInstance]) -> void:
 	if not unit.alive:
 		return
-	if unit.has_skill(&"armor_up"):
-		unit.armor = maxi(unit.armor, mini(20, unit.armor + 5))
+	if unit.has_skill(&"bull_armor"):
+		grant_armor(unit,6,24)
+	elif unit.has_skill(&"armor_up"):
+		grant_armor(unit,5,20)
 	if unit.has_skill(&"spring") and not allies.is_empty():
 		var target := allies[0]
 		for ally in allies:

@@ -21,6 +21,15 @@ func _run() -> void:
 	await process_frame
 	check(main.game.can_act and main.game.round_number==1,"scene initializes in player phase")
 	check(not main.prediction.is_empty(),"scene displays cached preview")
+	var bull: MonsterInstance=main.game.manager.get_protector()
+	check(bull!=null and bull.data.is_protector,"scene starts with unique bull protector")
+	main.selected_id=bull.instance_id
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"recycle")==0,"protector inspector disables recycle")
+	main._action("recycle")
+	check(main.game.manager.get_protector()==bull and "不能炼化" in main.notice,"protector recycle action safely rejects")
 	var u: MonsterInstance = main.game.waiting[0]
 	main.selected_id=u.instance_id
 	main.queue_redraw()
@@ -142,12 +151,48 @@ func _run() -> void:
 	main.queue_redraw()
 	await process_frame
 	await process_frame
-	check(main._replaying() and main.game.turn.phase==TurnManager.Phase.REWARD and _button_state(main,"upgrade:0")==-1,"reward modal waits for playback")
+	check(main._replaying() and main.game.turn.phase==TurnManager.Phase.REWARD and _button_state(main,"floor_upgrade:0:capacity")==-1,"reward modal waits for playback")
 	main._action("skip_replay")
 	main.queue_redraw()
 	await process_frame
 	await process_frame
-	check(_button_state(main,"upgrade:0")==1,"reward revealed at replay completion")
+	check(_button_state(main,"floor_upgrade:0:capacity")==1,"floor reward revealed at replay completion")
+	check(_button_state(main,"floor_upgrade:0:bull_wall")==1,"bull run displays exclusive fourth reward")
+	var reward_bounds_ok:=true
+	for button in main.buttons:
+		if button.rect.position.x<0 or button.rect.end.x>1440:
+			reward_bounds_ok=false
+	check(reward_bounds_ok,"all four reward cards fit within the logical canvas")
+	main._action("reward_floor:-1")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"upgrade:0")==1,"king support tab shows retained economy options")
+	main._action("reward_floor:1")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"floor_upgrade:1:guard")==1 and _button_state(main,"floor_upgrade:0:capacity")==-1,"reward floor switch displays target-specific choices")
+	main._action("floor_upgrade:1:guard")
+	check(main.game.round_number==4 and main.game.manager.get_floor_path(1)=="guard" and main.game.manager.get_floor_path(0)=="","floor upgrade applies selected floor only and enters next round")
+	main.game._prepare_rewards()
+	main._action("reward_floor:1")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"floor_upgrade:1:attack")==0 and _button_state(main,"floor_upgrade:1:guard")==1,"chosen floor route locks alternative cards but allows second tier")
+	main._action("floor_upgrade:1:attack")
+	check(main.game.turn.phase==TurnManager.Phase.REWARD and main.game.manager.get_floor_level(1)==1,"invalid floor action cannot spend reward")
+	main._action("floor_upgrade:1:guard")
+	check(main.game.manager.get_floor_level(1)==2,"UI can upgrade selected path to second tier")
+	main.game._prepare_rewards()
+	main._action("reward_floor:2")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"floor_upgrade:2:bull_wall")==1,"exclusive choice available for another floor")
+	main._action("floor_upgrade:2:bull_wall")
+	check(main.game.manager.get_floor_path(2)=="bull_wall" and main.game.manager.get_floor_level(2)==1,"UI selects bull formation on chosen floor")
 	# 新首领阶段：检查封印预判、回放到正式状态的切换及封印后的部署拒绝。
 	main._action("reset_now")
 	main.game.turn.round_number=10

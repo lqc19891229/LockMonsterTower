@@ -12,12 +12,11 @@ func _initialize() -> void:
 			if not battle.outcome.is_empty():
 				break
 			if battle.turn.phase==TurnManager.Phase.REWARD:
-				var choice := 0
-				for i in range(battle.upgrades.size()):
-					if battle.upgrades[i].id=="capacity":
-						choice=i
-						break
-				battle.choose_upgrade(choice)
+				var target_floor: int = int(battle.round_number/3.0)-1
+				var paths := ["guard","attack","capacity"]
+				var path: String = "bull_wall" if target_floor==0 else paths[(target_floor+seed_value-1)%paths.size()]
+				if not battle.choose_floor_upgrade(target_floor,path):
+					battle.choose_upgrade(0)
 			_deploy_available(battle)
 			while battle.generate():
 				_deploy_available(battle)
@@ -38,6 +37,17 @@ func _initialize() -> void:
 			if first.round!=played_round or last.round!=played_round or last.king.current_hp!=predicted.king_hp or first.kind!="stage" or last.stage!="结算完成" or last.sealed_floors!=predicted.sealed_floors or battle.manager.sealed_floors!=predicted.sealed_floors:
 				failures+=1
 				push_error("Replay round mismatch seed %d" % seed_value)
+			if predicted.floor_paths!=battle.manager.floor_paths or predicted.floor_levels!=battle.manager.floor_levels:
+				failures+=1
+				push_error("Floor path preview mismatch seed %d" % seed_value)
+			for f in range(Battle.FLOOR_COUNT):
+				if last.floors[f].upgrade!=battle.manager.floor_upgrade_state(f):
+					failures+=1
+					push_error("Floor path replay mismatch seed %d" % seed_value)
+			var protector: MonsterInstance=battle.manager.get_protector()
+			if last.protector==null or last.protector.instance_id!=protector.instance_id or last.protector.current_hp!=predicted.units[protector.instance_id].hp or battle.skills.armor_attack_bonus(last.protector)!=predicted.units[protector.instance_id].fury:
+				failures+=1
+				push_error("Protector snapshot mismatch seed %d" % seed_value)
 			var viewed: Dictionary = {last.king.instance_id:last.king}
 			for unit in last.waiting:
 				viewed[unit.instance_id]=unit
@@ -48,7 +58,7 @@ func _initialize() -> void:
 				var expected_view: Dictionary=predicted.units[id]
 				if expected_view.alive:
 					var snapshot: MonsterInstance=viewed.get(id)
-					if snapshot==null or snapshot==units[id] or snapshot.current_hp!=expected_view.hp or snapshot.floor_index!=expected_view.floor or snapshot.armor!=expected_view.armor or snapshot.attack!=expected_view.attack:
+					if snapshot==null or snapshot==units[id] or snapshot.current_hp!=expected_view.hp or snapshot.floor_index!=expected_view.floor or snapshot.armor!=expected_view.armor or snapshot.attack!=expected_view.attack or battle.skills.armor_attack_bonus(snapshot)!=expected_view.fury:
 						failures+=1
 						push_error("Replay snapshot mismatch seed %d id %d" % [seed_value,id])
 				elif viewed.has(id) and id!=last.king.instance_id:
@@ -57,7 +67,7 @@ func _initialize() -> void:
 			for id in units:
 				var u: MonsterInstance = units[id]
 				var expected: Dictionary=predicted.units.get(id,{})
-				if expected.is_empty() or expected.hp!=u.current_hp or expected.armor!=u.armor or expected.floor!=u.floor_index or expected.alive!=u.alive or expected.attack!=u.attack:
+				if expected.is_empty() or expected.hp!=u.current_hp or expected.armor!=u.armor or expected.floor!=u.floor_index or expected.alive!=u.alive or expected.attack!=u.attack or expected.fury!=battle.skills.armor_attack_bonus(u):
 					failures+=1
 					push_error("Preview mismatch seed %d id %d" % [seed_value,id])
 			if predicted.outcome!=battle.outcome:
@@ -72,6 +82,11 @@ func _initialize() -> void:
 	quit(1 if failures>0 or wins==0 else 0)
 
 func _deploy_available(battle) -> void:
+	var protector: MonsterInstance=battle.manager.get_protector()
+	if protector!=null and protector.alive and protector.floor_index==-1:
+		for f in [0,1,2]:
+			if battle.deploy(protector.instance_id,f):
+				break
 	for unit in battle.waiting:
 		var preferred: Array[int] = [0,1,2]
 		match unit.data.role:
