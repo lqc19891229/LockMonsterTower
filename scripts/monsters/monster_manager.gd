@@ -62,14 +62,34 @@ func used_capacity(floor_index: int) -> int:
 		used += unit.data.capacity_cost
 	return used
 
+## 部署/复生默认追加到队尾；死亡和移除留下的空槽不决定下一只妖怪的站位。
+func _compact_floor(floor_index: int) -> void:
+	var formation := get_floor_monsters(floor_index)
+	for i in range(formation.size()):
+		formation[i].slot_index = i
+
 func _free_slot(floor_index: int) -> int:
-	var slots: Array[int] = []
-	for unit in get_floor_monsters(floor_index):
-		slots.append(unit.slot_index)
-	for slot in range(capacity):
-		if slot not in slots:
-			return slot
-	return -1
+	_compact_floor(floor_index)
+	return get_floor_monsters(floor_index).size()
+
+func shift_monster(id: int, direction: int) -> bool:
+	if direction not in [-1, 1]:
+		return false
+	var unit := get_monster(id)
+	if unit == null or not unit.alive or unit.floor_index < 0:
+		return false
+	var formation := get_floor_monsters(unit.floor_index)
+	var index := formation.find(unit)
+	var next_index := index + direction
+	if index < 0 or next_index < 0 or next_index >= formation.size():
+		return false
+	_compact_floor(unit.floor_index)
+	var other := formation[next_index]
+	var old_slot := unit.slot_index
+	unit.slot_index = other.slot_index
+	other.slot_index = old_slot
+	roster_changed.emit()
+	return true
 
 func deploy_monster(id: int, floor_index: int) -> bool:
 	var unit := get_monster(id)
@@ -91,8 +111,11 @@ func _place(unit: MonsterInstance, floor_index: int) -> bool:
 	var slot := _free_slot(floor_index)
 	if slot < 0:
 		return false
+	var previous_floor := unit.floor_index
 	unit.floor_index = floor_index
 	unit.slot_index = slot
+	if previous_floor >= 0:
+		_compact_floor(previous_floor)
 	monster_deployed.emit(unit.instance_id, floor_index)
 	roster_changed.emit()
 	return true
@@ -101,8 +124,10 @@ func recall_monster(id: int) -> bool:
 	var unit := get_monster(id)
 	if unit == null or not unit.alive or unit.floor_index < 0 or get_waiting_monsters().size() >= MAX_WAITING:
 		return false
+	var previous_floor := unit.floor_index
 	unit.floor_index = -1
 	unit.slot_index = -1
+	_compact_floor(previous_floor)
 	roster_changed.emit()
 	return true
 

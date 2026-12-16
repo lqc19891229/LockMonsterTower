@@ -14,10 +14,18 @@ func _run() -> void:
 	root.add_child(main)
 	await process_frame
 	check(main.game.can_act and main.game.round_number==1,"scene initializes in player phase")
+	check(not main.prediction.is_empty(),"scene displays cached preview")
 	var u: MonsterInstance = main.game.waiting[0]
 	main.selected_id=u.instance_id
 	main._deploy(0)
 	check(u.floor_index==0,"select and deploy")
+	var second: MonsterInstance=main.game.waiting[0]
+	main.selected_id=second.instance_id
+	main._deploy(0)
+	main._action("shift_front")
+	check(main.game.manager.get_floor_monsters(0).front()==second,"UI frontward shift changes actual order")
+	check(main.prediction.units.has(second.instance_id),"preview refreshes on formation change")
+	main.selected_id=u.instance_id
 	main._deploy(1)
 	check(u.floor_index==1,"move unit")
 	main._action("recall")

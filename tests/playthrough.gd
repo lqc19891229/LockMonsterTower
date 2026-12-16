@@ -23,13 +23,30 @@ func _initialize() -> void:
 				_deploy_available(battle)
 				if battle.waiting.size()>=MonsterManager.MAX_WAITING:
 					break
+			var units: Dictionary = {}
+			units[battle.king.instance_id] = battle.king
+			for unit in battle.manager.monsters.values():
+				units[unit.instance_id] = unit
+			for f in range(Battle.FLOOR_COUNT):
+				for h in battle.get_enemies(f):
+					units[h.instance_id] = h
+			var predicted: Dictionary = battle.preview_round()
 			battle.resolve_round()
+			for id in units:
+				var u: MonsterInstance = units[id]
+				var expected: Dictionary=predicted.units.get(id,{})
+				if expected.is_empty() or expected.hp!=u.current_hp or expected.armor!=u.armor or expected.floor!=u.floor_index or expected.alive!=u.alive or expected.attack!=u.attack:
+					failures+=1
+					push_error("Preview mismatch seed %d id %d" % [seed_value,id])
+			if predicted.outcome!=battle.outcome:
+				failures+=1
+				push_error("Preview outcome mismatch seed %d" % seed_value)
 		if battle.outcome=="won":
 			wins+=1
 		if battle.outcome.is_empty():
 			failures+=1
 		print("seed %d: %s round %d, king hp %d, kills %d/%d" % [seed_value,battle.outcome,battle.round_number,battle.king.current_hp,battle.kills,battle.entered])
-	print("Sample strategy wins %d/10; unfinished runs %d" % [wins,failures])
+	print("Sample strategy wins %d/10; preview mismatches / unfinished runs %d" % [wins,failures])
 	quit(1 if failures>0 or wins==0 else 0)
 
 func _deploy_available(battle) -> void:

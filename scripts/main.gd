@@ -25,6 +25,7 @@ var unit_hits: Array = []
 var notice := ""
 var notice_time := 0.0
 var confirm_restart := false
+var prediction: Dictionary = {}
 
 func _ready() -> void:
 	var system_font := SystemFont.new()
@@ -32,7 +33,14 @@ func _ready() -> void:
 	system_font.allow_system_fallback = true
 	font = system_font
 	game.reset()
+	_refresh_prediction()
 	queue_redraw()
+
+func _refresh_prediction() -> void:
+	prediction = game.preview_round()
+
+func _predicted(unit: MonsterInstance) -> Dictionary:
+	return prediction.get("units",{}).get(unit.instance_id,{})
 
 func _process(delta: float) -> void:
 	notice_time = maxf(0, notice_time-delta)
@@ -106,7 +114,8 @@ func _header() -> void:
 	_label(Vector2(260,61),"入侵批次 %d/%d · %s" % [mini(game.round_number,Battle.MAX_BATCHES),Battle.MAX_BATCHES,"布阵" if game.can_act else "结算"],14,MUTED)
 	_label(Vector2(505,27),"妖王生命 %d/%d" % [game.king.current_hp,game.king.data.max_hp],15,GOLD)
 	_bar(Rect2(505,39,190,11),float(game.king.current_hp)/game.king.data.max_hp,RED)
-	_label(Vector2(505,69),"已击败 %d / %d" % [game.kills, game.entered],13,MUTED)
+	var predicted_hp: int = prediction.get("king_hp", game.king.current_hp)
+	_label(Vector2(505,69),"结算预演：妖王 %d HP" % predicted_hp,13,RED if predicted_hp < game.king.current_hp else MUTED)
 	_label(Vector2(722,27),"妖力 %d / %d" % [game.qi,Battle.MAX_QI],15,VIOLET)
 	_bar(Rect2(722,39,166,11),float(game.qi)/Battle.MAX_QI,VIOLET)
 	_label(Vector2(722,69),"每回合恢复 %d" % game.regen,13,MUTED)
@@ -142,8 +151,10 @@ func _draw_floor(f: int) -> void:
 	_label(Vector2(39,y+84),"妖王专属" if is_core else "容量 %d / %d" % [game.manager.used_capacity(f),game.manager.capacity],16,GOLD if is_core else GREEN)
 	_label(Vector2(39,y+108),"勇者 %d" % heroes.size() if is_core else "勇者 %d · 遗骸 %d" % [heroes.size(),game.remains[f]],13,RED if not heroes.is_empty() else MUTED)
 	_box(Rect2(242,y+6,726,122),Color("151c25"))
-	_label(Vector2(252,y+22),"驻守",11,GREEN)
+	_label(Vector2(252,y+21),"驻守",11,GREEN)
+	_label(Vector2(252,y+36),"前 → 后",10,MUTED)
 	_label(Vector2(252,y+82),"入侵",11,RED)
+	_label(Vector2(252,y+97),"前 → 后",10,MUTED)
 	draw_line(Vector2(244,y+68),Vector2(967,y+68),EDGE,1)
 	for i in range(mini(defenders.size(),6)):
 		var u := defenders[i]
@@ -163,14 +174,25 @@ func _unit_token(u: MonsterInstance, r: Rect2) -> void:
 	_label(r.position+Vector2(5,14),u.data.display_name,12,u.data.color,94)
 	_label(r.position+Vector2(5,29),"HP %d  攻 %d" % [u.current_hp,u.attack],11,TEXT,94)
 	_bar(Rect2(r.position+Vector2(5,34),Vector2(92,4)),float(u.current_hp)/u.data.max_hp,RED if u.is_hero else GREEN)
-	var status := ""
-	if u.armor>0:
-		status = "盾%d" % u.armor
-	if int(u.statuses.get("poison",0))>0:
-		status += " 毒%d" % int(u.statuses.get("poison",0))
-	if u.statuses.get("rooted",false):
-		status += " 缚"
-	_label(r.position+Vector2(5,47),status,10,VIOLET,94)
+	var result := _predicted(u)
+	var forecast := ""
+	var tint := MUTED
+	if not result.is_empty():
+		if not result.get("alive",true):
+			forecast = "预计阵亡"
+			tint = RED if not u.is_hero else GREEN
+		else:
+			forecast = "预HP%d" % result.hp
+			tint = RED if result.hp < u.current_hp else (GREEN if result.hp > u.current_hp else MUTED)
+			if result.floor != u.floor_index:
+				forecast += " →%dF" % (result.floor+1)
+			elif result.armor > 0:
+				forecast += " 盾%d" % result.armor
+	else:
+		forecast = "盾%d" % u.armor if u.armor>0 else ""
+	if int(u.statuses.get("poison",0))>0 and forecast.length()<10:
+		forecast += " 毒%d" % int(u.statuses.get("poison",0))
+	_label(r.position+Vector2(5,47),forecast,10,tint,94)
 
 func _inspector() -> void:
 	_box(Rect2(995,121,421,554),PANEL,EDGE)
@@ -180,13 +202,19 @@ func _inspector() -> void:
 		_label(Vector2(1010,174),"%s · 容量%d · %s" % [u.data.role,u.data.capacity_cost,"候补" if u.floor_index<0 else "%dF" % (u.floor_index+1)],14,MUTED)
 		_label(Vector2(1010,202),"生命 %d/%d · 攻击 %d × %d · 护甲 %d" % [u.current_hp,u.data.max_hp,u.attack,u.data.attack_count,u.armor],14,TEXT,392)
 		_bar(Rect2(1010,210,391,8),float(u.current_hp)/u.data.max_hp,GREEN)
-		var y := 240.0
+		var y := 237.0
 		for id in u.data.skills:
 			_label(Vector2(1010,y),Data.SKILL_INFO.get(id,String(id)),12,TEXT,392)
-			y += 20
-		_label(Vector2(1010,294),"选择楼层移动，或使用下方操作。",13,MUTED)
-		_button(Rect2(1010,310,188,34),"召回候补池","recall",game.can_act and u.floor_index>=0 and game.waiting.size()<Battle.MAX_WAITING)
-		_button(Rect2(1207,310,194,34),"炼化 · +4妖力","recycle",game.can_act and u.floor_index<0)
+			y += 18
+		var forecast := _predicted(u)
+		var desc := "候补可重新部署" if u.floor_index < 0 else "站位 %d · 结算后 %s" % [game.manager.get_floor_monsters(u.floor_index).find(u)+1, "阵亡" if not forecast.get("alive",true) else "HP %d · 护甲 %d" % [forecast.get("hp",u.current_hp),forecast.get("armor",u.armor)]]
+		_label(Vector2(1010,294),desc,13,RED if not forecast.get("alive",true) else MUTED,392)
+		var formation: Array[MonsterInstance] = game.manager.get_floor_monsters(u.floor_index) if u.floor_index>=0 else []
+		var order := formation.find(u)
+		_button(Rect2(1010,310,94,34),"前移 [←]","shift_front",game.can_act and order>0)
+		_button(Rect2(1109,310,94,34),"后移 [→]","shift_back",game.can_act and order>=0 and order<formation.size()-1)
+		_button(Rect2(1208,310,94,34),"召回","recall",game.can_act and u.floor_index>=0 and game.waiting.size()<Battle.MAX_WAITING)
+		_button(Rect2(1307,310,94,34),"炼化 +4","recycle",game.can_act and u.floor_index<0)
 	else:
 		var f := selected_floor
 		_label(Vector2(1010,150),"%dF · %s" % [f+1,Data.FLOOR_NAMES[f]],25,Color(Data.FLOOR_COLORS[f]))
@@ -210,8 +238,10 @@ func _inspector() -> void:
 		_label(Vector2(1010,332),"点击候补或已部署妖怪查看详情。",13,MUTED)
 	_box(Rect2(1010,359,391,1),EDGE)
 	_label(Vector2(1010,385),"战报",17,GOLD)
-	for i in range(mini(11,game.logs.size())):
+	for i in range(mini(10,game.logs.size())):
 		_label(Vector2(1010,409+i*21),game.logs[i],12,TEXT if i==0 else MUTED,390)
+	var next_names: Array[String] = game.get_next_batch_names()
+	_label(Vector2(1010,635),"下一批：" + ("、".join(next_names) if not next_names.is_empty() else "无新增勇者"),13,GOLD,391)
 	_label(Vector2(1010,660),"击败 %d · 已生成 %d · 到达4F %d" % [game.kills,game.spawned,game.breakthroughs],13,MUTED,391)
 
 func _roster() -> void:
@@ -237,9 +267,9 @@ func _roster() -> void:
 		unit_hits.append({"rect":r,"id":u.instance_id})
 	_button(Rect2(995,729,421,48),"催生妖怪 · %d妖力 [G]" % game.spawn_cost,"generate",game.can_act and game.qi>=game.spawn_cost and waiting.size()<Battle.MAX_WAITING,true)
 	_label(Vector2(995,804),"点击或拖动妖怪到1–3F，4F仅供妖王。",14,MUTED,421)
-	_label(Vector2(995,828),"键盘 1–4 选层 · Space 结算 · G 催生",13,MUTED,421)
-	_label(Vector2(995,851),"每回合防守方先攻，勇者反击后统一推进。",13,MUTED,421)
-	_label(Vector2(24,886),"十批勇者全部击败即获胜；妖王陨落则失败。第3、6、9回合结束时选择一次防线强化。",12,MUTED)
+	_label(Vector2(995,828),"1–4 选层 · Space 结算 · ←→ 调整站位",13,MUTED,421)
+	_label(Vector2(995,851),"疾袭 → 勇者先攻 → 妖怪反击 → 推进。",13,MUTED,421)
+	_label(Vector2(24,886),"棋子下方显示本回合预计生命、阵亡和去向（含妖王迎击）；第3、6、9回合可强化防线。",12,MUTED)
 
 func _rewards() -> void:
 	buttons.clear()
@@ -293,12 +323,14 @@ func _deploy(f: int) -> void:
 		return
 	if game.deploy(selected_id,f):
 		_show("部署成功 · %dF" % (f+1))
+		_refresh_prediction()
 	else:
 		_show("无法部署：容量不足或非玩家行动阶段。")
 
 func _action(action: String) -> void:
 	if action.begins_with("upgrade:"):
 		game.choose_upgrade(int(action.get_slice(":",1)))
+		_refresh_prediction()
 		return
 	match action:
 		"end_turn":
@@ -311,6 +343,10 @@ func _action(action: String) -> void:
 				selected_id = game.waiting.back().instance_id
 			else:
 				_show("妖力不足、候补已满或当前阶段不可生成。")
+		"shift_front":
+			game.shift(selected_id,-1)
+		"shift_back":
+			game.shift(selected_id,1)
 		"recall":
 			if not game.recall(selected_id):
 				_show("无法召回，检查候补容量。")
@@ -327,6 +363,7 @@ func _action(action: String) -> void:
 			drag_id = -1
 			dragging = false
 			notice_time = 0
+	_refresh_prediction()
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and drag_id>=0:
@@ -387,6 +424,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	match event.keycode:
 		KEY_SPACE: _action("end_turn")
 		KEY_G: _action("generate")
+		KEY_LEFT: _action("shift_front")
+		KEY_RIGHT: _action("shift_back")
 		KEY_ESCAPE: selected_id = -1
 		_:
 			if event.keycode>=KEY_1 and event.keycode<=KEY_4:

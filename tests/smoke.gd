@@ -10,6 +10,8 @@ func _initialize() -> void:
 	_test_roster()
 	_test_rounds()
 	_test_skills()
+	_test_formation_and_initiative()
+	_test_gate_and_prediction()
 	_test_outcomes()
 	print("Smoke checks complete. Total: %d Failures: %d" % [checks, failures])
 	quit(1 if failures>0 else 0)
@@ -173,6 +175,8 @@ func _test_skills() -> void:
 	b._advance_enemies()
 	check(victim.floor_index==2 and int(victim.statuses.get("poison",0))==6,"root cannot repeat; poison persists across floors")
 	var previous_hp:=victim.current_hp
+	# Stay on 3F to isolate poison damage from the new palace entry clash.
+	victim.statuses["rooted"]=true
 	b.resolve_round()
 	check(victim.current_hp==previous_hp-6 and int(victim.statuses.get("poison",0))==5,"end round poison damages and decays one stack")
 
@@ -222,3 +226,81 @@ func _test_outcomes() -> void:
 	b.king.current_hp=1
 	hero(b,1,3)
 	check(b.resolve_round() and b.outcome=="lost","king death ends run")
+
+
+func _test_formation_and_initiative() -> void:
+	var b = fresh()
+	clear_setup(b)
+	var spider := demon(b,&"spider",1)
+	var carp := demon(b,&"carp",1)
+	check(b.manager.get_floor_monsters(1)==[spider,carp],"new unit appends to back")
+	check(b.shift(carp.instance_id,-1) and b.manager.get_floor_monsters(1)==[carp,spider],"reorder exchanges actual front and rear")
+	check(not b.shift(carp.instance_id,-1),"cannot shift beyond front")
+	var enemy := hero(b,0,1)
+	b._act_hero(enemy,1)
+	check(carp.current_hp==21 and spider.current_hp==25,"ordinary attack hits the new front unit")
+	check(b.shift(carp.instance_id,1) and b.recall(spider.instance_id),"rear shift and recall")
+	var new_unit := demon(b,&"skeleton",1)
+	check(b.manager.get_floor_monsters(1)==[carp,new_unit],"new deployment appends after previous front removed")
+	b.turn.set_phase(TurnManager.Phase.COMBAT)
+	check(not b.shift(new_unit.instance_id,-1),"formation change blocked outside player action")
+
+	b=fresh()
+	clear_setup(b)
+	spider=demon(b,&"spider",0)
+	spider.current_hp=1
+	enemy=hero(b,0,0)
+	b.resolve_round()
+	check(not spider.alive and enemy.current_hp==32 and int(enemy.statuses.get("poison",0))==0,"ordinary defender killed before counterattack cannot poison")
+
+	b=fresh()
+	clear_setup(b)
+	var eagle := demon(b,&"golden_eagle",0)
+	eagle.current_hp=1
+	enemy=hero(b,0,0)
+	enemy.current_hp=2
+	b.resolve_round()
+	check(eagle.alive and not enemy.alive,"first strike kills enemy before its attack")
+	b=fresh()
+	clear_setup(b)
+	eagle=demon(b,&"golden_eagle",0)
+	enemy=hero(b,1,0)
+	b.resolve_round()
+	check(enemy.current_hp==42 and eagle.current_hp==33,"first strike acts only once with its own two attacks")
+
+func _test_gate_and_prediction() -> void:
+	var b=fresh()
+	clear_setup(b)
+	var old_enemy:=hero(b,1,3)
+	var arrival:=hero(b,0,2)
+	var pre_king: int=b.king.current_hp
+	var pre_rng: int=b.manager.factory.rng.state
+	var pre_logs: Array=b.logs.duplicate()
+	var pre_qi: int=b.qi
+	var preview: Dictionary=b.preview_round()
+	var again: Dictionary=b.preview_round()
+	check(preview==again,"repeated preview deterministic")
+	check(b.king.current_hp==pre_king and old_enemy.current_hp==60 and arrival.floor_index==2 and b.qi==pre_qi,"preview cannot modify actual combat state")
+	check(b.manager.factory.rng.state==pre_rng and b.logs==pre_logs and b.can_act and b.round_number==1,"preview leaves RNG, logs, phase untouched")
+	check(preview.king_hp==pre_king-16,"preview includes regular core attack and one new gate attack")
+	b.resolve_round()
+	check(b.king.current_hp==pre_king-16 and old_enemy.current_hp==39 and arrival.current_hp==4,"new arrival strikes immediately; old unit does not attack twice")
+	check(arrival.floor_index==3 and old_enemy.floor_index==3,"gate survivors remain in palace")
+	check(preview.units[arrival.instance_id].hp==arrival.current_hp and preview.units[old_enemy.instance_id].hp==old_enemy.current_hp and preview.king_hp==b.king.current_hp,"preview matches actual gate resolution")
+	b=fresh()
+	clear_setup(b)
+	b.king.current_hp=1
+	arrival=hero(b,0,2)
+	preview=b.preview_round()
+	check(preview.outcome=="lost" and b.king.alive,"forecast warns of lethal gate entry without applying it")
+	b.resolve_round()
+	check(b.outcome=="lost" and b.king.current_hp==0,"actual lethal entry ends run immediately")
+	b=fresh()
+	var forecast_batch: Array[String]=b.get_next_batch_names()
+	b.generate()
+	check(b.get_next_batch_names()==forecast_batch,"spawning a monster cannot alter announced enemy wave")
+	b.resolve_round()
+	var actual: Array[String]=[]
+	for newcomer in b.get_enemies(0):
+		actual.append(newcomer.data.display_name)
+	check(actual==forecast_batch,"next batch announcement exactly matches actual wave")

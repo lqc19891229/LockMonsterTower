@@ -12,6 +12,7 @@ var manager := MonsterManager.new()
 var turn := TurnManager.new()
 var skills := SkillExecutor.new()
 var enemies: Array[Array] = []
+var enemy_plan: Array[Array] = []
 var remains: Array[int] = [0, 0, 0, 0]
 var king: MonsterInstance
 var qi: int = 30
@@ -38,6 +39,7 @@ func reset(seed_value: int = -1) -> void:
 	manager.reset(Data.CATALOG, seed_value)
 	turn.reset()
 	enemies = [[], [], [], []]
+	_build_enemy_plan()
 	remains = [0, 0, 0, 0]
 	qi = 30
 	regen = 8
@@ -102,18 +104,36 @@ func _begin_round() -> void:
 		_spawn_batch()
 	turn.set_phase(TurnManager.Phase.PLAYER_ACTION)
 
+## 战前规划所有批次；独立 RNG 避免生成妖怪改变之后的勇者阵容。
+func _build_enemy_plan() -> void:
+	enemy_plan.clear()
+	var batch_rng := RandomNumberGenerator.new()
+	batch_rng.seed = hash(str(manager.factory.rng.seed)+":hero_batches")
+	for batch in range(1, MAX_BATCHES+1):
+		var kinds: Array[int] = []
+		if batch == 1:
+			kinds.append(0)
+		elif batch == 2:
+			kinds.append(1)
+		else:
+			var count := 1 if batch < 5 else 2
+			var upper := mini(4, batch-2)
+			for i in range(count):
+				kinds.append(batch_rng.randi_range(0,upper))
+		if batch == MAX_BATCHES:
+			kinds.append(5)
+		enemy_plan.append(kinds)
+
+func get_next_batch_names() -> Array[String]:
+	var result: Array[String] = []
+	if round_number < MAX_BATCHES:
+		for kind in enemy_plan[round_number]:
+			result.append(Data.HEROES[kind].name)
+	return result
+
 func _spawn_batch() -> void:
-	if round_number == 1:
-		spawn_hero(0)
-	elif round_number == 2:
-		spawn_hero(1)
-	else:
-		var count := 1 if round_number < 5 else 2
-		var upper := mini(4, round_number - 2)
-		for i in range(count):
-			spawn_hero(manager.factory.rng.randi_range(0, upper))
-	if round_number == MAX_BATCHES:
-		spawn_hero(5)
+	for kind in enemy_plan[round_number-1]:
+		spawn_hero(kind)
 	_note("第%d批勇者进入山门。" % round_number)
 
 func spawn_hero(kind: int) -> MonsterInstance:
@@ -157,6 +177,12 @@ func deploy(id: int, floor_index: int) -> bool:
 		_note("%s 驻守%dF。" % [unit.data.display_name, floor_index+1])
 	return ok
 
+func shift(id: int, direction: int) -> bool:
+	if not can_act or not manager.shift_monster(id,direction):
+		return false
+	_note("%s 调整至%s。" % [manager.get_monster(id).data.display_name,"前方" if direction < 0 else "后方"])
+	return true
+
 func recall(id: int) -> bool:
 	return can_act and manager.recall_monster(id)
 
@@ -170,23 +196,39 @@ func recycle(id: int) -> bool:
 func resolve_round() -> bool:
 	if not can_act:
 		return false
+	_resolve_current_round()
+	if not outcome.is_empty():
+		return true
+	if round_number >= MAX_BATCHES and enemy_count() == 0:
+		_finish("won")
+	elif round_number in [3, 6, 9]:
+		_prepare_rewards()
+	else:
+		_next_round()
+	return true
+
+## 真实战斗和预演共用同一条结算路径；不负责新回合生成或奖励抽取。
+func _resolve_current_round() -> void:
 	turn.set_phase(TurnManager.Phase.COMBAT)
-	# 鲤鱼与护体在玩家布阵后、实际攻防前触发。
 	for f in range(KING_FLOOR):
 		for unit in _defenders(f):
 			skills.on_round_start(unit, _defenders(f))
-	# 先全塔防守方行动，再由存活勇者反击。
+	# 全塔疾袭先手：每个拥有该技能的妖怪至多进行一次行动。
 	for f in range(FLOOR_COUNT):
 		for unit in _defenders(f):
-			if unit.alive:
-				_act_defender(unit, f)
+			if unit.alive and unit.has_skill(&"first_strike"):
+				_act_defender(unit,f)
+	# 常规勇者先攻、存活妖怪反击；每层均按队列前至后。
 	for f in range(FLOOR_COUNT):
 		for hero in get_enemies(f):
 			if hero.alive:
 				_act_hero(hero, f)
-	if not king.alive:
-		_finish("lost")
-		return true
+		if not king.alive:
+			_finish("lost")
+			return
+		for unit in _defenders(f):
+			if unit.alive and not unit.has_skill(&"first_strike"):
+				_act_defender(unit, f)
 	turn.set_phase(TurnManager.Phase.EFFECT_RESOLUTION)
 	for f in range(FLOOR_COUNT):
 		for hero in get_enemies(f):
@@ -203,16 +245,56 @@ func resolve_round() -> bool:
 					remains[f] -= 2
 					_note("%dF 白骨精复生%s。" % [f+1, revived.data.display_name])
 	turn.set_phase(TurnManager.Phase.ENEMY_ADVANCE)
-	_advance_enemies()
+	var arrivals := _advance_enemies()
+	# 仅新进入4F的勇者发动迎击；旧敌人本回合不重复行动。
+	_king_gate_clash(arrivals)
+	if not king.alive:
+		_finish("lost")
+		return
 	turn.set_phase(TurnManager.Phase.ROUND_END)
 	turn.round_ended.emit(round_number)
-	if round_number >= MAX_BATCHES and enemy_count() == 0:
-		_finish("won")
-	elif round_number in [3, 6, 9]:
-		_prepare_rewards()
-	else:
-		_next_round()
-	return true
+
+## 计算本回合预计结局。仅复制局内状态，模板只读共享，绝不生成新单位、推进 RNG 或抽取奖励。
+func preview_round() -> Dictionary:
+	if not can_act:
+		return {}
+	var simulation = get_script().new()
+	simulation.manager.capacity = manager.capacity
+	simulation.manager.next_id = manager.next_id
+	simulation.manager.factory.database = manager.factory.database
+	simulation.turn.round_number = turn.round_number
+	simulation.turn.set_phase(TurnManager.Phase.PLAYER_ACTION)
+	simulation.qi = qi
+	simulation.kills = kills
+	simulation.entered = entered
+	simulation.breakthroughs = breakthroughs
+	simulation.remains.assign(remains)
+	var floors: Array[Array] = [[], [], [], []]
+	simulation.enemies = floors
+	simulation.king = king.copy_state()
+	var tracked: Dictionary[int, MonsterInstance] = {}
+	tracked[king.instance_id] = simulation.king
+	for unit in manager.monsters.values():
+		var copy: MonsterInstance = unit.copy_state()
+		simulation.manager.monsters[copy.instance_id] = copy
+		tracked[copy.instance_id] = copy
+	for f in range(FLOOR_COUNT):
+		for hero in get_enemies(f):
+			var copy: MonsterInstance = hero.copy_state()
+			simulation.enemies[f].append(copy)
+			tracked[copy.instance_id] = copy
+	simulation._resolve_current_round()
+	if simulation.outcome.is_empty() and round_number >= MAX_BATCHES and simulation.enemy_count() == 0:
+		simulation.outcome = "won"
+	var results: Dictionary = {}
+	for id in tracked:
+		var unit := tracked[id]
+		results[id] = {"hp":unit.current_hp,"armor":unit.armor,"alive":unit.alive,"floor":unit.floor_index,"attack":unit.attack}
+	var revived: Array[int] = []
+	for unit in manager.monsters.values():
+		if not unit.alive and tracked[unit.instance_id].alive:
+			revived.append(unit.instance_id)
+	return {"units":results,"king_hp":simulation.king.current_hp,"outcome":simulation.outcome,"kills":simulation.kills-kills,"revived":revived}
 
 func _act_defender(unit: MonsterInstance, f: int) -> void:
 	var targets := get_enemies(f)
@@ -297,7 +379,8 @@ func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int
 			_note("%dF %s阵亡。" % [f+1, target.data.display_name])
 			manager.roster_changed.emit()
 
-func _advance_enemies() -> void:
+func _advance_enemies() -> Array[MonsterInstance]:
+	var arrivals: Array[MonsterInstance] = []
 	# 倒序推进：本回合移入上一层的勇者不会再次处理。
 	for f in range(KING_FLOOR, -1, -1):
 		var survivors := get_enemies(f)
@@ -313,7 +396,24 @@ func _advance_enemies() -> void:
 				enemies[f+1].append(hero)
 				if f+1 == KING_FLOOR:
 					breakthroughs += 1
-	# 上面每层在移动之前已清理阵亡者，4F 永不越界。
+					arrivals.append(hero)
+	return arrivals
+
+func _king_gate_clash(arrivals: Array[MonsterInstance]) -> void:
+	if arrivals.is_empty() or not king.alive:
+		return
+	_note("妖王殿迎敌：%d名新闯入者立即交锋。" % arrivals.size())
+	for hero in arrivals:
+		if not king.alive:
+			return
+		if hero.alive:
+			_direct_attack(hero,king,hero.attack,KING_FLOOR)
+	if king.alive:
+		# 原创迎敌震波：只打击本次新到达的勇者，不重复攻击旧敌。
+		for hero in arrivals:
+			if hero.alive:
+				_direct_attack(king,hero,roundi(king.attack*1.15),KING_FLOOR)
+	# 存活者在4F等到下回合，再参与常规交锋。
 
 func enemy_count() -> int:
 	var count := 0

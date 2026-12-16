@@ -33,3 +33,24 @@ func heal(amount: int) -> int:
 	var old := current_hp
 	current_hp = mini(data.max_hp, current_hp + maxi(0, amount))
 	return current_hp - old
+
+## 完整复制运行状态、共享只读模板。预演不会写回正式战斗。
+func copy_state() -> MonsterInstance:
+	var copy := MonsterInstance.new()
+	copy.instance_id = instance_id
+	copy.data = data
+	copy.current_hp = current_hp
+	copy.attack_bonus = attack_bonus
+	copy.armor = armor
+	copy.floor_index = floor_index
+	copy.slot_index = slot_index
+	copy.is_hero = is_hero
+	copy.statuses = statuses.duplicate(true)
+	copy.death_processed = death_processed
+	copy.revival_used = revival_used
+	copy.rebirth_cast = rebirth_cast
+	copy.armor_initialized = armor_initialized
+	copy.kills = kills
+	copy.last_attacker_id = last_attacker_id
+	copy.last_attacker_role = last_attacker_role
+	return copy
