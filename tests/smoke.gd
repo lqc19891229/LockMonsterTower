@@ -14,6 +14,7 @@ func _initialize() -> void:
 	_test_bull_protector()
 	_test_rounds()
 	_test_skills()
+	_test_keyword_system()
 	_test_formation_and_initiative()
 	_test_gate_and_prediction()
 	_test_boss_duel()
@@ -657,3 +658,80 @@ func _test_boss_duel() -> void:
 	check(preview.outcome=="lost" and preview.sealed_floors[2] and not b.is_floor_sealed(2),"forecast includes breach seal and lethal final core duel")
 	b.resolve_round(true)
 	check(b.outcome=="lost" and not b.king.alive and b.is_floor_sealed(2),"boss reaches core and loses no extra action after king dies")
+
+## 仅注入词条数据，不修改解释器或正式生成池，验证可组合的护甲流联动。
+func _test_keyword_system() -> void:
+	check(Data.KEYWORDS.validation_errors().is_empty(),"production keyword catalog validates")
+	var all_templates: Array = Data.CATALOG.entries.duplicate()
+	all_templates.append(Data.BULL_PROTECTOR)
+	for template in all_templates:
+		for id in template.skills:
+			check(not Data.KEYWORDS.definition(id).is_empty(),"template references registered keyword: "+String(id))
+	var b = fresh()
+	clear_setup(b)
+	var test_catalog := KeywordCatalog.new()
+	test_catalog.definitions = Data.KEYWORDS.definitions.duplicate(true)
+	test_catalog.definitions["test_forge"] = {"text":"锻甲：同层获得护甲时攻击+2，每回合一次。", "rules":[
+		{"event":"armor_gained","scope":"same_floor","effect":"add_attack","amount":2,"min_event_amount":2,"limit_per_round":1}]}
+	test_catalog.definitions["test_repair"] = {"text":"回甲：自身护甲击破时获得3护甲，每局一次。", "rules":[
+		{"event":"armor_broken","effect":"grant_armor","amount":3,"cap":8,"limit_per_run":1}]}
+	test_catalog.definitions["test_chain"] = {"text":"护甲联动循环测试", "rules":[
+		{"event":"armor_gained","scope":"same_floor","effect":"grant_armor","target":"self","amount":1,"cap":10000}]}
+	check(test_catalog.validation_errors().is_empty(),"new keyword combinations validate without changing code")
+	test_catalog.definitions["typo"]={"text":"invalid","rules":[{"event":"typo","effect":"typo"}]}
+	check(not test_catalog.validation_errors().is_empty(),"invalid event/effect rejected by validation")
+	test_catalog.definitions.erase("typo")
+	b.skills.catalog=test_catalog
+	var shield:=demon(b,&"black_bear",1)
+	var forge:=demon(b,&"carp",1)
+	var remote:=demon(b,&"carp",2)
+	shield.data=shield.data.duplicate()
+	forge.data=forge.data.duplicate()
+	remote.data=remote.data.duplicate()
+	shield.data.skills.assign([&"test_repair"])
+	forge.data.skills.assign([&"test_forge"])
+	remote.data.skills.assign([&"test_forge"])
+	shield.armor=0
+	var allies: Array[MonsterInstance]=[shield,forge,remote]
+	check(b.skills.grant_armor(shield,1,8,allies)==1 and forge.attack_bonus==0,"minimum actual event amount condition")
+	check(b.skills.grant_armor(shield,20,8,allies)==7 and forge.attack_bonus==2 and remote.attack_bonus==0,"gain event exposes actual amount and same-floor listener excludes other floors")
+	check(b.skills.grant_armor(shield,1,8,allies)==0 and forge.attack_bonus==2,"capped armor gives no gain event")
+	shield.armor=0
+	b.skills.grant_armor(shield,3,8,allies)
+	check(forge.attack_bonus==2,"once-per-round limits subsequent events")
+	var snapshot := forge.copy_state()
+	b.skills.reset_round(forge)
+	check(not snapshot.keyword_round_counts.is_empty() and forge.keyword_round_counts.is_empty(),"round counters copy independently")
+	shield.armor=0
+	b.skills.grant_armor(shield,4,8,allies)
+	check(forge.attack_bonus==4,"round reset permits next trigger")
+	var foe:=hero(b,0,1)
+	var hp := shield.current_hp
+	b._raw_damage(foe,shield,1,1,true)
+	check(shield.armor==4 and shield.current_hp==hp-1 and int(shield.keyword_run_counts.get("test_repair:0",0))==0,"poison bypasses armor and produces no break")
+	b._raw_damage(foe,shield,2,1)
+	check(shield.armor==2 and int(shield.keyword_run_counts.get("test_repair:0",0))==0,"partial absorb is not break")
+	b._raw_damage(foe,shield,4,1)
+	check(shield.armor==3 and shield.current_hp==hp-3,"break fires exactly once and cannot retroactively absorb same hit")
+	b.skills.reset_round(shield)
+	b._raw_damage(foe,shield,3,1)
+	check(shield.armor==0,"per-run limit survives round reset")
+	var shield_copy := shield.copy_state()
+	shield_copy.keyword_run_counts.clear()
+	check(int(shield.keyword_run_counts.get("test_repair:0",0))>0,"run counter snapshot independent")
+	# Recursive armor-gain rules are bounded even when designer supplies a very high cap.
+	forge.data.skills.assign([&"test_chain"])
+	b.skills.grant_armor(forge,1,10000,allies)
+	check(forge.armor>1 and forge.armor<=SkillExecutor.MAX_EVENT_DEPTH+1,"recursive event chain has finite depth")
+	# User-defined resource catalog also runs inside the cloned battle simulation.
+	forge.data.skills.assign([&"test_forge"])
+	shield.data.skills.assign([&"armor_up",&"test_repair"])
+	shield.armor=0
+	b.skills.reset_round(forge)
+	var before_bonus:=forge.attack_bonus
+	var before_counts:=forge.keyword_round_counts.duplicate(true)
+	var preview: Dictionary=b.preview_round()
+	check(forge.attack_bonus==before_bonus and forge.keyword_round_counts==before_counts,"custom rules and counters do not mutate during preview")
+	b.resolve_round(true)
+	check(preview.units[forge.instance_id].attack==forge.attack and preview.units[shield.instance_id].armor==shield.armor,"custom keyword preview agrees with real battle")
+	check(forge.attack_bonus==before_bonus+2,"custom catalog affects real gameplay through existing events")

@@ -10,21 +10,7 @@ const FLOOR_RULES = ["坦克承伤 -20%", "毒素叠加 +1", "复生生命 +50%"
 const FLOOR_COLORS = ["8c9fac", "8ab88c", "ad92d3", "dab275"]
 const CATALOG = preload("res://data/monster_catalog.tres")
 const BULL_PROTECTOR = preload("res://data/protectors/bull_king.tres")
-const SKILL_INFO = {
-	&"armor_up": "护体：首次部署获得10护甲，每回合补充5（至多20）",
-	&"bull_armor": "大圣铁甲：初次部署15盾，交锋补6（最高24）",
-	&"bull_fury": "撼山：护甲每抵消1伤害+1怒（最多8），下次攻击释放",
-	&"bull_banner": "平天威势：每回合其他同层友军+3盾（最高20）",
-	&"guard_ally": "护主：分担其他友军一半攻击伤害",
-	&"hunt": "猎杀：击杀勇者，本局攻击+3",
-	&"poison": "毒牙：命中附加2层毒素，2F额外1层",
-	&"web": "盘丝：普通勇者首次被束缚，跳过一次推进；首领免疫",
-	&"bone_rebirth": "聚骨重生：消耗2遗骸，复活一名友军（每只限一次）",
-	&"spring": "灵泉：每回合治疗最虚弱友军8，溢出转护甲（至多12）",
-	&"first_strike": "疾袭：交锋先手，每次交锋仅行动一次",
-	&"dive": "俯冲：优先攻击后排",
-	&"patrol": "巡天：本层无敌时对邻层进行一次支援攻击"
-}
+const KEYWORDS = preload("res://data/keyword_catalog.tres")
 # kind/role/name 保留原型的六种勇者身份与针对性。
 const HEROES = [
 	{"id":"sword","name":"剑修","glyph":"剑","hp":32,"atk":9,"color":"b1c6e4","info":"单体攻击"},

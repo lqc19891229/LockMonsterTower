@@ -10,6 +10,8 @@ var floor_index: int = -1
 var slot_index: int = -1
 var is_hero: bool = false
 var statuses: Dictionary = {}
+var keyword_round_counts: Dictionary = {}
+var keyword_run_counts: Dictionary = {}
 var death_processed: bool = false
 var revival_used: bool = false
 var rebirth_cast: bool = false
@@ -46,6 +48,8 @@ func copy_state() -> MonsterInstance:
 	copy.slot_index = slot_index
 	copy.is_hero = is_hero
 	copy.statuses = statuses.duplicate(true)
+	copy.keyword_round_counts = keyword_round_counts.duplicate(true)
+	copy.keyword_run_counts = keyword_run_counts.duplicate(true)
 	copy.death_processed = death_processed
 	copy.revival_used = revival_used
 	copy.rebirth_cast = rebirth_cast
