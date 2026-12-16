@@ -8,6 +8,7 @@ const MAX_WAITING = 6
 const DEPLOYABLE_FLOORS = 3
 var monsters: Dictionary[int, MonsterInstance] = {}
 var capacity: int = 4
+var sealed_floors: Array[bool] = [false, false, false]
 var next_id: int = 1
 var factory := MonsterFactory.new()
 
@@ -18,6 +19,7 @@ func allocate_id() -> int:
 
 func reset(database: MonsterDatabase, seed_value: int) -> void:
 	monsters.clear()
+	sealed_floors.assign([false, false, false])
 	capacity = 4
 	next_id = 1
 	factory.database = database
@@ -26,6 +28,17 @@ func reset(database: MonsterDatabase, seed_value: int) -> void:
 	else:
 		factory.rng.seed = seed_value
 	roster_changed.emit()
+
+## 封印仅在首领击穿且没有存活守军时成立，持续到本局结束。
+func is_floor_sealed(floor_index: int) -> bool:
+	return floor_index >= 0 and floor_index < DEPLOYABLE_FLOORS and sealed_floors[floor_index]
+
+func seal_floor(floor_index: int) -> bool:
+	if floor_index < 0 or floor_index >= DEPLOYABLE_FLOORS or is_floor_sealed(floor_index) or not get_floor_monsters(floor_index).is_empty():
+		return false
+	sealed_floors[floor_index] = true
+	roster_changed.emit()
+	return true
 
 func get_monster(id: int) -> MonsterInstance:
 	return monsters.get(id)
@@ -76,7 +89,7 @@ func shift_monster(id: int, direction: int) -> bool:
 	if direction not in [-1, 1]:
 		return false
 	var unit := get_monster(id)
-	if unit == null or not unit.alive or unit.floor_index < 0:
+	if unit == null or not unit.alive or unit.floor_index < 0 or is_floor_sealed(unit.floor_index):
 		return false
 	var formation := get_floor_monsters(unit.floor_index)
 	var index := formation.find(unit)
@@ -104,7 +117,7 @@ func move_monster(id: int, floor_index: int) -> bool:
 	return _place(unit, floor_index)
 
 func _place(unit: MonsterInstance, floor_index: int) -> bool:
-	if floor_index < 0 or floor_index >= DEPLOYABLE_FLOORS:
+	if floor_index < 0 or floor_index >= DEPLOYABLE_FLOORS or is_floor_sealed(floor_index) or is_floor_sealed(unit.floor_index):
 		return false
 	if used_capacity(floor_index) + unit.data.capacity_cost > capacity:
 		return false
@@ -122,7 +135,7 @@ func _place(unit: MonsterInstance, floor_index: int) -> bool:
 
 func recall_monster(id: int) -> bool:
 	var unit := get_monster(id)
-	if unit == null or not unit.alive or unit.floor_index < 0 or get_waiting_monsters().size() >= MAX_WAITING:
+	if unit == null or not unit.alive or unit.floor_index < 0 or is_floor_sealed(unit.floor_index) or get_waiting_monsters().size() >= MAX_WAITING:
 		return false
 	var previous_floor := unit.floor_index
 	unit.floor_index = -1
@@ -142,7 +155,7 @@ func recycle_monster(id: int) -> bool:
 func revive(unit: MonsterInstance, ratio: float) -> bool:
 	if not monsters.has(unit.instance_id) or unit.alive or not unit.death_processed or unit.revival_used:
 		return false
-	if unit.floor_index < 0 or unit.floor_index >= DEPLOYABLE_FLOORS:
+	if unit.floor_index < 0 or unit.floor_index >= DEPLOYABLE_FLOORS or is_floor_sealed(unit.floor_index):
 		return false
 	if used_capacity(unit.floor_index) + unit.data.capacity_cost > capacity:
 		return false
