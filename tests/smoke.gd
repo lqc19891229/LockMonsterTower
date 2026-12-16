@@ -11,6 +11,7 @@ func _initialize() -> void:
 	_test_relocation()
 	_test_formations()
 	_test_floor_specialization()
+	_test_bull_protector()
 	_test_rounds()
 	_test_skills()
 	_test_formation_and_initiative()
@@ -80,7 +81,7 @@ func _test_templates() -> void:
 
 func _test_roster() -> void:
 	var b = fresh()
-	check(b.can_act and b.round_number==1 and b.waiting.size()==5 and b.enemy_count()==1,"round 1 has initial roster plus free generation and enemy")
+	check(b.can_act and b.round_number==1 and b.waiting.size()==6 and b.enemy_count()==1,"round 1 has initial roster plus free generation and enemy")
 	var first: MonsterInstance = b.waiting[0]
 	var second: MonsterInstance = b.waiting[1]
 	var third: MonsterInstance = b.waiting[2]
@@ -259,6 +260,99 @@ func _test_floor_specialization() -> void:
 	b.reset(42)
 	check(b.manager.floor_paths==["","",""] and b.manager.floor_levels==[0,0,0] and b.manager.floor_capacity(0)==4,"new run resets all specializations")
 	check(bear.data.attack==8,"shared templates unchanged")
+
+func _test_bull_protector() -> void:
+	var b = fresh()
+	var bull: MonsterInstance=b.manager.get_protector()
+	check(bull!=null and bull.data.is_protector and bull.data.monster_id==&"bull_king" and bull.current_hp==100 and bull.attack==12 and bull.data.capacity_cost==3,"default run has one resource-defined bull protector")
+	var count:=0
+	for unit in b.waiting:
+		if unit.data.is_protector:
+			count+=1
+	check(count==1 and Data.CATALOG.find(&"bull_king")==null,"protector independent of normal generation catalog")
+	var qi_before: int=b.qi
+	check(not b.recycle(bull.instance_id) and b.qi==qi_before,"unique protector cannot be recycled")
+	# Keep the installed protector, clear only the ordinary setup.
+	clear_setup(b)
+	b.manager.monsters[bull.instance_id]=bull
+	check(not b.manager.install_protector(Data.BULL_PROTECTOR) and b.manager.generate(&"bull_king")==null,"cannot install or generate another bull")
+	check(b.deploy(bull.instance_id,1) and bull.armor==15,"protector initial deployment grants 15 armor")
+	var carp:=demon(b,&"carp",1)
+	var other:=demon(b,&"spider",2)
+	check(b.manager.used_capacity(1)==4 and not b.deploy(other.instance_id,1),"protector consumes three ordinary floor capacity points")
+	var enemy:=hero(b,0,1)
+	b._raw_damage(enemy,bull,8,1)
+	check(bull.current_hp==100 and bull.armor==7 and b.skills.armor_attack_bonus(bull)==8,"fully absorbed damage builds fury up to eight")
+	check(b.effective_attack(bull)==20 and bull.attack==12,"fury boosts next attack without changing base attack")
+	var hp_before:=enemy.current_hp
+	b._act_defender(bull,1)
+	check(enemy.current_hp==hp_before-20 and b.skills.armor_attack_bonus(bull)==0,"actual attack consumes accumulated fury")
+	b._raw_damage(enemy,bull,1,1,true)
+	check(bull.current_hp==99 and bull.armor==7 and b.skills.armor_attack_bonus(bull)==0,"poison ignores armor and cannot generate fury")
+	b._direct_attack(enemy,carp,8,1)
+	check(bull.armor==3 and carp.current_hp==26 and b.skills.armor_attack_bonus(bull)==4,"bull shares direct hits and gains fury from absorbed share")
+	b.enemies[1].clear()
+	b._act_defender(bull,1)
+	check(b.skills.armor_attack_bonus(bull)==4,"without an enemy no fury is spent")
+	bull.armor=20
+	b.skills.on_round_start(bull,b.manager.get_floor_monsters(1))
+	check(bull.armor==24,"bull armor regeneration respects armor cap")
+	b.qi=100
+	check(b.recall(bull.instance_id) and b.deploy(bull.instance_id,1) and bull.armor==24,"recall and deployment cannot retrigger initial armor")
+	check(b.shift(bull.instance_id,-1),"protector can be placed back at front after redeployment")
+	check(b.get_floor_upgrade_options().size()==4,"selected protector unlocks fourth floor upgrade")
+	b._prepare_rewards()
+	check(b.choose_floor_upgrade(1,"bull_wall") and b.manager.get_floor_path(1)=="bull_wall","select exclusive bull formation on target floor")
+	bull.armor=0
+	carp.armor=0
+	b._start_protector_effects()
+	check(bull.armor==4 and carp.armor==3 and other.armor==0,"exclusive floor shield and same-floor ally aura have distinct targets")
+	b._prepare_rewards()
+	check(b.choose_floor_upgrade(1,"bull_wall") and b.manager.get_floor_level(1)==2,"bull formation may upgrade to second tier")
+	bull.armor=0
+	b._start_protector_effects()
+	check(bull.armor==8,"second tier grants eight shield")
+	bull.armor=23
+	b._start_protector_effects()
+	check(bull.armor==24,"exclusive formation shield cannot exceed cap")
+	b._prepare_rewards()
+	check(not b.choose_floor_upgrade(1,"bull_wall") and not b.choose_floor_upgrade(1,"guard"),"exclusive formation respects cap and path lock")
+	check(b.choose_upgrade(0),"ordinary king reward remains available")
+	# The run identity persists after death, while the ally aura stops.
+	bull.current_hp=0
+	bull.death_processed=true
+	carp.armor=0
+	b._start_protector_effects()
+	check(carp.armor==8 and other.armor==0 and b.manager.has_protector(&"bull_king"),"dead protector loses aura but selected formation remains active")
+	check(b.manager.revive(bull,0.3) and bull.current_hp==30 and b.skills.armor_attack_bonus(bull)==0,"standard once-per-unit rebirth can revive same protector with cleared fury")
+	# A real boss duel uses the same preview/replay logic and only a single initial aura.
+	b=fresh()
+	bull=b.manager.get_protector()
+	clear_setup(b)
+	b.manager.monsters[bull.instance_id]=bull
+	b.deploy(bull.instance_id,1)
+	carp=demon(b,&"carp",1)
+	b.manager.specialize_floor(1,"bull_wall")
+	bull.armor=0
+	b.turn.round_number=10
+	var boss:=hero(b,5,1)
+	var preview: Dictionary=b.preview_round()
+	check(bull.armor==0 and b.skills.armor_attack_bonus(bull)==0 and boss.current_hp==170,"protector preview is side-effect free")
+	b.resolve_round(true)
+	var last: Dictionary=b.replay_frames.back()
+	check(last.protector!=bull and last.protector.instance_id==bull.instance_id and last.protector.current_hp==preview.units[bull.instance_id].hp and last.protector.armor==preview.units[bull.instance_id].armor and b.skills.armor_attack_bonus(last.protector)==preview.units[bull.instance_id].fury,"protector preview and replay match exact hp armor and fury")
+	var aura_count:=0
+	var formation_count:=0
+	for frame in b.replay_frames:
+		if "平天威势" in frame.message:
+			aura_count+=1
+		if "玄牛铁壁阵" in frame.message:
+			formation_count+=1
+	check(aura_count==1 and formation_count==1,"protector aura and exclusive formation do not repeat during boss duel")
+	b.reset(42,null)
+	check(b.get_floor_upgrade_options().size()==3 and not b.manager.has_protector(&"bull_king") and not b.manager.can_specialize_floor(1,"bull_wall"),"non-bull setup cannot buy exclusive path")
+	b.reset(42)
+	check(b.manager.get_protector()!=bull and b.manager.get_protector().current_hp==100 and b.manager.get_floor_path(1)=="" and b.skills.armor_attack_bonus(b.manager.get_protector())==0,"restart creates fresh protector and removes build state")
 
 func _test_rounds() -> void:
 	var b = fresh()

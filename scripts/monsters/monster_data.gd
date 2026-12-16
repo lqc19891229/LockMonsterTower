@@ -8,6 +8,7 @@ extends Resource
 @export_multiline var description: String
 @export var portrait: Texture2D
 @export var battle_scene: PackedScene
+@export var is_protector: bool = false
 
 @export_group("战斗属性")
 @export_range(1, 10000) var max_hp: int = 30

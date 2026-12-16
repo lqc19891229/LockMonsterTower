@@ -46,7 +46,7 @@ var can_act: bool:
 	get:
 		return turn.phase == TurnManager.Phase.PLAYER_ACTION and outcome.is_empty()
 
-func reset(seed_value: int = -1) -> void:
+func reset(seed_value: int = -1, protector_template: MonsterData = Data.BULL_PROTECTOR) -> void:
 	manager.reset(Data.CATALOG, seed_value)
 	turn.reset()
 	enemies = [[], [], [], []]
@@ -80,6 +80,9 @@ func reset(seed_value: int = -1) -> void:
 	for id in [&"black_bear", &"tiger", &"spider", &"carp"]:
 		if manager.generate(id) != null:
 			spawned += 1
+	var protector := manager.install_protector(protector_template)
+	if protector!=null:
+		_note("护法%s入塔。部署后可指挥同层妖怪。" % protector.data.display_name)
 	_note("妖王苏醒。部署小妖，然后点击结算回合。")
 	_begin_round()
 
@@ -300,7 +303,8 @@ func _record_replay(message: String, kind: String = "stage", actor: MonsterInsta
 		"actor":actor.instance_id if actor != null else -1, "target":target.instance_id if target != null else -1,
 		"hp_loss":hp_loss, "shield_loss":shield_loss, "target_dead":target != null and not target.alive,
 		"floors":floor_views, "waiting":_copy_units(waiting), "king":king.copy_state(), "qi":qi,
-		"kills":kills, "breakthroughs":breakthroughs, "sealed_floors":manager.sealed_floors.duplicate()})
+		"kills":kills, "breakthroughs":breakthroughs, "sealed_floors":manager.sealed_floors.duplicate(),
+		"protector":manager.get_protector().copy_state() if manager.get_protector()!=null else null})
 
 func _stage_replay(stage: String, message: String) -> void:
 	_replay_stage = stage
@@ -329,8 +333,25 @@ func resolve_round(capture_replay: bool = false) -> bool:
 func _start_floor_skills(f: int) -> void:
 	for unit in _defenders(f):
 		skills.on_round_start(unit, _defenders(f))
-		if unit.has_skill(&"armor_up") or unit.has_skill(&"spring"):
+		if unit.has_skill(&"armor_up") or unit.has_skill(&"bull_armor") or unit.has_skill(&"spring"):
 			_record_replay("%dF %s发动回合技能。" % [f+1, unit.data.display_name], "skill", unit)
+
+## 每个大回合只执行一次护法光环与专属阵印；首领的追加交锋不会重复触发。
+func _start_protector_effects() -> void:
+	var protector := manager.get_protector()
+	if protector!=null and protector.alive and protector.has_skill(&"bull_banner") and protector.floor_index>=0 and protector.floor_index<KING_FLOOR and not is_floor_sealed(protector.floor_index):
+		var f := protector.floor_index
+		for ally in _defenders(f):
+			if ally!=protector and skills.grant_armor(ally,3,20)>0:
+				_record_replay("%dF 平天威势：%s获得护甲。" % [f+1,ally.data.display_name],"skill",protector,ally)
+	for f in range(KING_FLOOR):
+		var level := manager.path_level(f,"bull_wall")
+		var allies := _defenders(f)
+		if level>0 and not allies.is_empty():
+			var front: MonsterInstance=allies.front()
+			var granted := skills.grant_armor(front,4*level,24)
+			if granted>0:
+				_record_replay("%dF 玄牛铁壁阵：%s护甲+%d。" % [f+1,front.data.display_name,granted],"skill",null,front)
 
 func _first_strike_on_floor(f: int, local_only: bool = false) -> void:
 	for unit in _defenders(f):
@@ -409,6 +430,7 @@ func _resolve_current_round() -> void:
 	_stage_replay("护体与治疗", "回合开始技能触发。")
 	for f in range(KING_FLOOR):
 		_start_floor_skills(f)
+	_start_protector_effects()
 	_stage_replay("疾袭", "普通楼层的疾袭妖怪先行动。")
 	for f in range(KING_FLOOR):
 		if f != boss_floor:
@@ -446,6 +468,7 @@ func preview_round() -> Dictionary:
 	if not can_act:
 		return {}
 	var simulation = get_script().new()
+	simulation.manager.protector_id = manager.protector_id
 	simulation.manager.floor_paths.assign(manager.floor_paths)
 	simulation.manager.floor_levels.assign(manager.floor_levels)
 	simulation.manager.sealed_floors.assign(manager.sealed_floors)
@@ -478,7 +501,7 @@ func preview_round() -> Dictionary:
 	var results: Dictionary = {}
 	for id in tracked:
 		var unit := tracked[id]
-		results[id] = {"hp":unit.current_hp,"armor":unit.armor,"alive":unit.alive,"floor":unit.floor_index,"attack":unit.attack}
+		results[id] = {"hp":unit.current_hp,"armor":unit.armor,"alive":unit.alive,"floor":unit.floor_index,"attack":unit.attack,"fury":simulation.skills.armor_attack_bonus(unit)}
 	var revived: Array[int] = []
 	for unit in manager.monsters.values():
 		if not unit.alive and tracked[unit.instance_id].alive:
@@ -490,7 +513,7 @@ func preview_round() -> Dictionary:
 func effective_attack(unit: MonsterInstance) -> int:
 	if unit.is_hero or unit==king:
 		return unit.attack
-	return unit.attack + manager.path_level(unit.floor_index,"attack")*2
+	return unit.attack + manager.path_level(unit.floor_index,"attack")*2 + skills.armor_attack_bonus(unit)
 
 func _act_defender(unit: MonsterInstance, f: int) -> void:
 	var targets := get_enemies(f)
@@ -511,6 +534,7 @@ func _act_defender(unit: MonsterInstance, f: int) -> void:
 		if target == null:
 			break
 		var damage := roundi(unit.attack * 1.15) if unit == king else effective_attack(unit)
+		skills.consume_armor_attack_bonus(unit)
 		_direct_attack(unit, target, damage, target_floor, true, true)
 
 func _act_hero(hero: MonsterInstance, f: int) -> void:
@@ -544,7 +568,7 @@ func _direct_attack(attacker: MonsterInstance, target: MonsterInstance, amount: 
 			if guard != target and guard.has_skill(&"guard_ally"):
 				var share := ceili(amount/2.0)
 				_raw_damage(attacker, guard, share, f)
-				guarded = "（黑熊分担）"
+				guarded = "（%s分担）" % guard.data.display_name
 				amount -= share
 				break
 	_raw_damage(attacker, target, amount, f)
@@ -570,6 +594,7 @@ func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int
 					amount = maxi(1,amount-guard_level*2)
 		var absorbed := mini(target.armor, amount)
 		target.armor -= absorbed
+		skills.on_armor_absorbed(target,absorbed)
 		amount -= absorbed
 	if amount <= 0:
 		return
@@ -662,6 +687,12 @@ func _prepare_rewards() -> void:
 	turn.set_phase(TurnManager.Phase.REWARD)
 
 ## 一次奖励只可投资一层一次，或领取一项妖王支援。禁止战斗时选择。
+func get_floor_upgrade_options() -> Array:
+	var options := Data.FLOOR_UPGRADES.duplicate(true)
+	if manager.has_protector(&"bull_king"):
+		options.append(Data.BULL_FLOOR_UPGRADE.duplicate(true))
+	return options
+
 func can_choose_floor_upgrade(floor_index: int, path: String) -> bool:
 	return turn.phase==TurnManager.Phase.REWARD and outcome.is_empty() and manager.can_specialize_floor(floor_index,path)
 
