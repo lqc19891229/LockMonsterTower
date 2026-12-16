@@ -35,7 +35,7 @@ func _initialize() -> void:
 			battle.resolve_round(true)
 			var first: Dictionary = battle.replay_frames.front()
 			var last: Dictionary = battle.replay_frames.back()
-			if first.round!=played_round or last.round!=played_round or last.king.current_hp!=predicted.king_hp or first.kind!="stage" or last.stage!="结算完成":
+			if first.round!=played_round or last.round!=played_round or last.king.current_hp!=predicted.king_hp or first.kind!="stage" or last.stage!="结算完成" or last.sealed_floors!=predicted.sealed_floors or battle.manager.sealed_floors!=predicted.sealed_floors:
 				failures+=1
 				push_error("Replay round mismatch seed %d" % seed_value)
 			var viewed: Dictionary = {last.king.instance_id:last.king}
