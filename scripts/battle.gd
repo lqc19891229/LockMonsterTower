@@ -7,6 +7,8 @@ const MAX_BATCHES = 10
 const MAX_WAITING = MonsterManager.MAX_WAITING
 const MAX_QI = 100
 const RECYCLE_VALUE = 4
+const BASE_RELOCATION_RATE = 3
+const MIN_RELOCATION_RATE = 1
 # 保护自定义数值下的无伤/无限治疗僵持；正常战斗直至一方结束。
 const MAX_DUEL_CYCLES = 32
 const BOSS_KIND = 5
@@ -16,11 +18,13 @@ var turn := TurnManager.new()
 var skills := SkillExecutor.new()
 var enemies: Array[Array] = []
 var enemy_plan: Array[Array] = []
+var formation_plan: Array[Dictionary] = []
 var remains: Array[int] = [0, 0, 0, 0]
 var king: MonsterInstance
 var qi: int = 30
 var regen: int = 8
 var spawn_cost: int = 10
+var relocation_rate: int = BASE_RELOCATION_RATE
 var spawned: int = 0
 var kills: int = 0
 var entered: int = 0
@@ -51,6 +55,7 @@ func reset(seed_value: int = -1) -> void:
 	qi = 30
 	regen = 8
 	spawn_cost = 10
+	relocation_rate = BASE_RELOCATION_RATE
 	spawned = 0
 	kills = 0
 	entered = 0
@@ -127,25 +132,45 @@ func _begin_round() -> void:
 		_note("封塔预兆：镇塔仙人将在下一批登塔，提前加固防线！")
 	turn.set_phase(TurnManager.Phase.PLAYER_ACTION)
 
-## 战前规划所有批次；独立 RNG 避免生成妖怪改变之后的勇者阵容。
+## 战前规划所有编队；独立 RNG 避免催生、强化改变已公布的勇者阵容。
 func _build_enemy_plan() -> void:
 	enemy_plan.clear()
+	formation_plan.clear()
 	var batch_rng := RandomNumberGenerator.new()
 	batch_rng.seed = hash(str(manager.factory.rng.seed)+":hero_batches")
+	var previous := -1
 	for batch in range(1, MAX_BATCHES+1):
+		var candidates: Array[int] = []
+		match batch:
+			1: candidates = [0]
+			2: candidates = [1]
+			3: candidates = [0,1,2]
+			4: candidates = [0,1,2,3]
+			5,6,7: candidates = [4,5,6]
+			_: candidates = [4,6,7,8,9]
+		if candidates.size() > 1:
+			candidates.erase(previous)
+		var index := candidates[batch_rng.randi_range(0,candidates.size()-1)]
+		previous = index
+		var formation: Dictionary = Data.HERO_FORMATIONS[index].duplicate(true)
 		var kinds: Array[int] = []
-		if batch == 1:
-			kinds.append(0)
-		elif batch == 2:
-			kinds.append(1)
-		else:
-			var count := 1 if batch < 5 else 2
-			var upper := mini(4, batch-2)
-			for i in range(count):
-				kinds.append(batch_rng.randi_range(0,upper))
+		kinds.assign(formation.kinds)
 		if batch == MAX_BATCHES:
 			kinds.append(BOSS_KIND)
+			formation.name = "仙人降临 · " + formation.name
+			formation.threat += "；仙人破阵封层"
+		formation.kinds = kinds.duplicate()
 		enemy_plan.append(kinds)
+		formation_plan.append(formation)
+
+## 公告严格来自既定入侵计划。返回副本避免 UI 修改未来批次。
+func get_next_batch_info() -> Dictionary:
+	if round_number >= MAX_BATCHES:
+		return {}
+	var result: Dictionary = formation_plan[round_number].duplicate(true)
+	result["batch"] = round_number+1
+	result["names"] = get_next_batch_names()
+	return result
 
 func get_next_batch_names() -> Array[String]:
 	var result: Array[String] = []
@@ -157,7 +182,7 @@ func get_next_batch_names() -> Array[String]:
 func _spawn_batch() -> void:
 	for kind in enemy_plan[round_number-1]:
 		spawn_hero(kind)
-	_note("第%d批勇者进入山门。" % round_number)
+	_note("第%d批 · %s进入山门。" % [round_number,formation_plan[round_number-1].name])
 
 func spawn_hero(kind: int) -> MonsterInstance:
 	if kind < 0 or kind >= Data.HEROES.size():
@@ -190,16 +215,42 @@ func generate() -> bool:
 	_note("催生 %s，消耗%d妖力。" % [unit.data.display_name, spawn_cost])
 	return true
 
-func deploy(id: int, floor_index: int) -> bool:
+## 候补初次布防免费；战场中调防或召回按个体容量收费，避免无代价跟随勇者。
+func relocation_cost(unit: MonsterInstance) -> int:
+	if unit == null or unit.floor_index < 0:
+		return 0
+	return unit.data.capacity_cost * relocation_rate
+
+## UI 与实际操作共享校验；失败不改变妖力、位置或阵型。
+func deployment_issue(id: int, floor_index: int) -> String:
 	if not can_act:
+		return "当前不能布防"
+	var unit := manager.get_monster(id)
+	if unit == null or not unit.alive:
+		return "妖怪不可用"
+	if floor_index < 0 or floor_index >= KING_FLOOR:
+		return "妖王殿禁止布防"
+	if is_floor_sealed(floor_index) or is_floor_sealed(unit.floor_index):
+		return "永久封印"
+	if unit.floor_index == floor_index:
+		return "已驻守本层"
+	if manager.used_capacity(floor_index) + unit.data.capacity_cost > manager.capacity:
+		return "容量不足"
+	if qi < relocation_cost(unit):
+		return "妖力不足"
+	return ""
+
+func deploy(id: int, floor_index: int) -> bool:
+	if not deployment_issue(id,floor_index).is_empty():
 		return false
 	var unit := manager.get_monster(id)
-	if unit == null:
-		return false
-	var ok := manager.deploy_monster(id, floor_index) if unit.floor_index == -1 else manager.move_monster(id, floor_index)
+	var cost := relocation_cost(unit)
+	var moving := unit.floor_index >= 0
+	var ok := manager.move_monster(id, floor_index) if moving else manager.deploy_monster(id, floor_index)
 	if ok:
+		qi -= cost
 		skills.on_deployed(unit)
-		_note("%s 驻守%dF。" % [unit.data.display_name, floor_index+1])
+		_note("%s 调防至%dF，消耗%d妖力。" % [unit.data.display_name, floor_index+1, cost] if moving else "%s 驻守%dF。" % [unit.data.display_name, floor_index+1])
 	return ok
 
 func shift(id: int, direction: int) -> bool:
@@ -208,8 +259,20 @@ func shift(id: int, direction: int) -> bool:
 	_note("%s 调整至%s。" % [manager.get_monster(id).data.display_name,"前方" if direction < 0 else "后方"])
 	return true
 
+func can_recall(id: int) -> bool:
+	var unit := manager.get_monster(id)
+	return can_act and unit != null and unit.alive and unit.floor_index >= 0 and not is_floor_sealed(unit.floor_index) and waiting.size() < MAX_WAITING and qi >= relocation_cost(unit)
+
 func recall(id: int) -> bool:
-	return can_act and manager.recall_monster(id)
+	if not can_recall(id):
+		return false
+	var unit := manager.get_monster(id)
+	var cost := relocation_cost(unit)
+	if not manager.recall_monster(id):
+		return false
+	qi -= cost
+	_note("%s 召回候补，消耗%d妖力。" % [unit.data.display_name,cost])
+	return true
 
 func recycle(id: int) -> bool:
 	if not can_act or not manager.recycle_monster(id):
@@ -577,7 +640,7 @@ func _next_round() -> void:
 func _prepare_rewards() -> void:
 	upgrades.clear()
 	var pool := Data.UPGRADES.duplicate()
-	pool = pool.filter(func(item): return (item.id != "capacity" or manager.capacity < 6) and (item.id != "summon" or spawn_cost > 4))
+	pool = pool.filter(func(item): return (item.id != "capacity" or manager.capacity < 6) and (item.id != "summon" or spawn_cost > 4) and (item.id != "transport" or relocation_rate > MIN_RELOCATION_RATE))
 	for i in range(mini(3, pool.size())):
 		upgrades.append(pool.pop_at(manager.factory.rng.randi_range(0, pool.size()-1)))
 	turn.set_phase(TurnManager.Phase.REWARD)
@@ -591,6 +654,7 @@ func choose_upgrade(index: int) -> bool:
 		"capacity": manager.capacity = mini(6, manager.capacity+1)
 		"king": king.heal(60)
 		"summon": spawn_cost = maxi(4, spawn_cost-2)
+		"transport": relocation_rate = maxi(MIN_RELOCATION_RATE,relocation_rate-1)
 		"armor":
 			for f in range(KING_FLOOR):
 				for unit in _defenders(f):
