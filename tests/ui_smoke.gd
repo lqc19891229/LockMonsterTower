@@ -136,5 +136,35 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	check(_button_state(main,"upgrade:0")==1,"reward revealed at replay completion")
+	# 新首领阶段：检查封印预判、回放到正式状态的切换及封印后的部署拒绝。
+	main._action("reset_now")
+	main.game.turn.round_number=10
+	for f in range(4):
+		main.game.enemies[f].clear()
+	var boss: MonsterInstance=main.game.spawn_hero(5)
+	main._refresh_prediction()
+	check(main.prediction.sealed_floors[0] and not main._displayed_sealed(0),"UI sees predicted seal separately from live seal")
+	main._action("end_turn")
+	check(main._replaying() and not main._displayed_sealed(0) and main._displayed_boss().floor_index==0,"replay starts with unsealed source floor and boss")
+	var seal_frame: int=-1
+	for i in range(main.game.replay_frames.size()):
+		if main.game.replay_frames[i].floors[0].sealed:
+			seal_frame=i
+			break
+	check(seal_frame>=0,"replay includes sealed floor snapshot")
+	if seal_frame>=0:
+		main.replay_index=seal_frame
+		main.replay_clock=0.0
+		main.queue_redraw()
+		await process_frame
+		await process_frame
+		check(main._displayed_sealed(0) and main._displayed_boss().floor_index==1,"sealed floor and moved boss are drawn together")
+	main._action("skip_replay")
+	var waiting_unit: MonsterInstance=main.game.waiting[0]
+	main.selected_id=waiting_unit.instance_id
+	main._deploy(0)
+	check(main._displayed_sealed(0) and waiting_unit.floor_index==-1 and "封印" in main.notice,"prior seal blocks deployment with notice")
+	main._action("reset_now")
+	check(not main._displayed_sealed(0) and main._displayed_boss()==null,"reset restores all tower floors and clears boss")
 	await process_frame
 	quit(1 if failures>0 else 0)
