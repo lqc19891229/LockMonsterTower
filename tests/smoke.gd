@@ -10,6 +10,7 @@ func _initialize() -> void:
 	_test_roster()
 	_test_relocation()
 	_test_formations()
+	_test_floor_specialization()
 	_test_rounds()
 	_test_skills()
 	_test_formation_and_initiative()
@@ -179,6 +180,85 @@ func _test_formations() -> void:
 			actual.append(h.data.display_name)
 		check(actual==announcement.names,"batch %d spawn follows announced front-to-back order" % (i+1))
 	check(b.get_next_batch_info().is_empty(),"no forecast after last batch")
+
+func _test_floor_specialization() -> void:
+	var b = fresh()
+	clear_setup(b)
+	check(not b.choose_floor_upgrade(0,"capacity") and b.manager.floor_capacity(0)==4,"floor upgrade unavailable outside reward phase")
+	b._prepare_rewards()
+	check(not b.choose_floor_upgrade(-1,"capacity") and not b.choose_floor_upgrade(3,"capacity") and not b.choose_floor_upgrade(0,"invalid"),"invalid floor/path cannot spend reward")
+	check(b.turn.phase==TurnManager.Phase.REWARD,"invalid choice keeps reward open")
+	check(b.choose_floor_upgrade(0,"capacity") and b.round_number==2 and b.manager.floor_capacity(0)==5,"capacity path affects selected floor and advances once")
+	check(b.manager.floor_capacity(1)==4 and b.manager.floor_capacity(2)==4 and b.manager.floor_capacity(3)==0,"other floor capacities untouched")
+	check(not b.choose_floor_upgrade(1,"guard"),"cannot spend same reward twice")
+	clear_setup(b)
+	var bear:=demon(b,&"black_bear",0)
+	demon(b,&"tiger",0)
+	var spider:=demon(b,&"spider",0)
+	check(b.manager.used_capacity(0)==5,"expanded floor accepts fifth capacity point")
+	demon(b,&"black_bear",1)
+	demon(b,&"tiger",1)
+	var qi_before: int=b.qi
+	check(not b.deploy(spider.instance_id,1) and b.qi==qi_before and spider.floor_index==0,"movement respects destination's independent capacity")
+	b._prepare_rewards()
+	check(not b.choose_floor_upgrade(0,"attack") and b.manager.get_floor_level(0)==1,"selected development route is locked")
+	check(b.choose_floor_upgrade(0,"capacity") and b.manager.floor_capacity(0)==6,"second tier increases only local capacity")
+	b._prepare_rewards()
+	check(not b.choose_floor_upgrade(0,"capacity"),"third tier rejected")
+	check(b.choose_floor_upgrade(1,"guard") and b.manager.get_floor_path(1)=="guard" and b.manager.get_floor_level(1)==1,"another floor can follow different route")
+	# Local capacity applies to resurrection as well as manual deployment.
+	var revived: MonsterInstance=b.manager.generate(&"carp")
+	revived.floor_index=0
+	revived.current_hp=0
+	revived.death_processed=true
+	check(b.manager.revive(revived,0.3) and b.manager.used_capacity(0)==6,"revival uses expanded local capacity")
+	var blocked: MonsterInstance=b.manager.generate(&"carp")
+	blocked.floor_index=1
+	blocked.current_hp=0
+	blocked.death_processed=true
+	check(not b.manager.revive(blocked,0.3),"unexpanded full floor rejects revival")
+	b._prepare_rewards()
+	check(b.choose_floor_upgrade(2,"attack") and b.manager.floor_paths==["capacity","guard","attack"],"three distinct floor paths coexist")
+	clear_setup(b)
+	var front:=demon(b,&"tiger",1)
+	var rear:=demon(b,&"spider",1)
+	var foe:=hero(b,0,1)
+	var front_hp:=front.current_hp
+	var rear_hp:=rear.current_hp
+	b._raw_damage(foe,front,9,1)
+	b._raw_damage(foe,rear,9,1)
+	check(front.current_hp==front_hp-7 and rear.current_hp==rear_hp-9,"iron wall protects only current front")
+	b._raw_damage(foe,front,3,1,true)
+	check(front.current_hp==front_hp-10,"guard specialization cannot reduce poison")
+	b._raw_damage(foe,front,1,1)
+	check(front.current_hp==front_hp-11,"guard cannot cancel positive incoming hit")
+	var dps:=demon(b,&"tiger",2)
+	var target:=hero(b,0,2)
+	check(b.effective_attack(dps)==dps.attack+2 and b.effective_attack(foe)==foe.attack and b.effective_attack(b.king)==b.king.attack,"attack specialization affects resident minions only")
+	var target_hp:=target.current_hp
+	b._act_defender(dps,2)
+	check(target.current_hp==target_hp-dps.attack-2,"local attack bonus actually affects hit damage")
+	b.qi=100
+	check(b.deploy(dps.instance_id,0) and b.effective_attack(dps)==dps.attack,"moving out removes temporary floor attack bonus")
+	check(b.deploy(dps.instance_id,2) and b.effective_attack(dps)==dps.attack+2,"moving back restores floor bonus without permanent stacking")
+	var prediction: Dictionary=b.preview_round()
+	check(prediction.floor_paths==b.manager.floor_paths and prediction.floor_levels==b.manager.floor_levels,"preview copies specialization state")
+	check(b.resolve_round(true),"specialized battle resolves")
+	var frame: Dictionary=b.replay_frames.back()
+	check(frame.floors[0].upgrade.capacity==6 and frame.floors[1].upgrade.path=="guard" and frame.floors[2].upgrade.path=="attack","replay retains per-floor upgrade snapshots")
+	check(prediction.units[front.instance_id].hp==front.current_hp and prediction.units[target.instance_id].hp==target.current_hp,"specialized preview matches real damage")
+	b=fresh()
+	clear_setup(b)
+	b._prepare_rewards()
+	b.choose_floor_upgrade(0,"attack")
+	clear_setup(b)
+	check(b.manager.seal_floor(0) and b.manager.floor_capacity(0)==0 and b.manager.path_level(0,"attack")==0,"sealed floor retains history but disables specialization effects")
+	b._prepare_rewards()
+	check(not b.choose_floor_upgrade(0,"attack") and b.turn.phase==TurnManager.Phase.REWARD,"sealed floor cannot consume upgrade")
+	check(b.choose_upgrade(0),"king support remains available instead of investing sealed floor")
+	b.reset(42)
+	check(b.manager.floor_paths==["","",""] and b.manager.floor_levels==[0,0,0] and b.manager.floor_capacity(0)==4,"new run resets all specializations")
+	check(bear.data.attack==8,"shared templates unchanged")
 
 func _test_rounds() -> void:
 	var b = fresh()

@@ -142,12 +142,34 @@ func _run() -> void:
 	main.queue_redraw()
 	await process_frame
 	await process_frame
-	check(main._replaying() and main.game.turn.phase==TurnManager.Phase.REWARD and _button_state(main,"upgrade:0")==-1,"reward modal waits for playback")
+	check(main._replaying() and main.game.turn.phase==TurnManager.Phase.REWARD and _button_state(main,"floor_upgrade:0:capacity")==-1,"reward modal waits for playback")
 	main._action("skip_replay")
 	main.queue_redraw()
 	await process_frame
 	await process_frame
-	check(_button_state(main,"upgrade:0")==1,"reward revealed at replay completion")
+	check(_button_state(main,"floor_upgrade:0:capacity")==1,"floor reward revealed at replay completion")
+	main._action("reward_floor:-1")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"upgrade:0")==1,"king support tab shows retained economy options")
+	main._action("reward_floor:1")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"floor_upgrade:1:guard")==1 and _button_state(main,"floor_upgrade:0:capacity")==-1,"reward floor switch displays target-specific choices")
+	main._action("floor_upgrade:1:guard")
+	check(main.game.round_number==4 and main.game.manager.get_floor_path(1)=="guard" and main.game.manager.get_floor_path(0)=="","floor upgrade applies selected floor only and enters next round")
+	main.game._prepare_rewards()
+	main._action("reward_floor:1")
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"floor_upgrade:1:attack")==0 and _button_state(main,"floor_upgrade:1:guard")==1,"chosen floor route locks alternative cards but allows second tier")
+	main._action("floor_upgrade:1:attack")
+	check(main.game.turn.phase==TurnManager.Phase.REWARD and main.game.manager.get_floor_level(1)==1,"invalid floor action cannot spend reward")
+	main._action("floor_upgrade:1:guard")
+	check(main.game.manager.get_floor_level(1)==2,"UI can upgrade selected path to second tier")
 	# 新首领阶段：检查封印预判、回放到正式状态的切换及封印后的部署拒绝。
 	main._action("reset_now")
 	main.game.turn.round_number=10
