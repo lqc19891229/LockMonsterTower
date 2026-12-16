@@ -181,8 +181,38 @@ func _header() -> void:
 	else:
 		_button(Rect2(923,20,221,46),"开始战斗 [Space]","end_turn",_can_act(),true)
 		_button(Rect2(1160,20,255,46),"重新开始 [R]","restart",true)
-	_label(Vector2(24,110),"妖塔防线 · 生还勇者逐层上行",15,MUTED)
+	var boss := _displayed_boss()
+	var phase_text := "妖塔防线 · 生还勇者逐层上行"
+	if boss != null:
+		phase_text = "镇塔仙人 · %dF · 生命 %d/%d" % [boss.floor_index+1,boss.current_hp,boss.data.max_hp]
+	elif displayed_round == Battle.MAX_BATCHES-1:
+		phase_text = "封塔预兆 · 镇塔仙人下一批降临"
+	elif displayed_round >= Battle.MAX_BATCHES:
+		phase_text = "末批勇者 · 清除残余入侵者"
+	_label(Vector2(24,110),phase_text,15,GOLD if boss!=null or displayed_round>=Battle.MAX_BATCHES-1 else MUTED,400)
 	_label(Vector2(680,110),"妖阵守关 ↔ 勇者进攻",14,GOLD,290)
+
+func _displayed_boss() -> MonsterInstance:
+	if _replaying():
+		for floor_view in _frame().floors:
+			for hero in floor_view.heroes:
+				if hero.data.monster_id==&"boss":
+					return hero
+		return null
+	return game.get_boss()
+
+func _displayed_sealed(f: int) -> bool:
+	return _frame().floors[f].sealed if _replaying() else game.is_floor_sealed(f)
+
+func _visible_units(units: Array, heroes: bool) -> Array:
+	var result: Array = units.slice(0,6)
+	# 多于6名勇者时首领仍可见、可选；其余普通勇者以 +N 标记。
+	if heroes and units.size()>6:
+		for i in range(6,units.size()):
+			if units[i].data.monster_id==&"boss":
+				result[5]=units[i]
+				break
+	return result
 
 func _floor_rect(f: int) -> Rect2:
 	return Rect2(24,ROW_Y+float(Battle.KING_FLOOR-f)*ROW_H,956,ROW_H-6)
@@ -218,10 +248,21 @@ func _draw_floor(f: int) -> void:
 	var defenders := _units_on_floor(f,false)
 	var heroes := _units_on_floor(f,true)
 	var is_core := f == Battle.KING_FLOOR
+	var sealed := _displayed_sealed(f)
+	var predicted_seals: Array = prediction.get("sealed_floors",[])
+	var predicted_seal: bool = not _replaying() and not sealed and f<predicted_seals.size() and predicted_seals[f]
+	var boss := _displayed_boss()
+	var boss_here := boss!=null and boss.floor_index==f
 	var bg := Color("302a21") if is_core else (Color("302b2b") if not heroes.is_empty() else Color("1b2925"))
+	if sealed:
+		bg=Color("33272b")
+		fc=VIOLET.darkened(0.15)
+	elif boss_here:
+		bg=Color("493629")
+		fc=GOLD
 	if not _replaying() and r.has_point(get_local_mouse_position()):
 		bg = bg.lightened(0.06)
-	_box(r,bg,GOLD if f==selected_floor and not _replaying() else EDGE)
+	_box(r,bg,GOLD if (f==selected_floor and not _replaying()) or boss_here else (VIOLET if sealed or predicted_seal else EDGE))
 	_box(Rect2(r.position,Vector2(5,r.size.y)),fc)
 	# 独立中式塔檐与柱梁，以几何图形表现建筑层级。
 	_box(Rect2(30,y+4,944,5),fc.darkened(0.60))
@@ -229,24 +270,29 @@ func _draw_floor(f: int) -> void:
 	_box(Rect2(229,y+12,9,112),Color("614839"))
 	_box(Rect2(233,y+12,2,112),GOLD.darkened(0.60))
 	_label(Vector2(40,y+36),"%dF · %s" % [f+1,Data.FLOOR_NAMES[f]],23,fc,185)
-	_label(Vector2(40,y+58),Data.FLOOR_RULES[f],13,MUTED,182)
+	var rule: String = "永久封印 · 禁止布防" if sealed else ("预计本回合封印" if predicted_seal else ("首领连战 · 破阵封印" if boss_here and not is_core else ("妖王连续震波迎击" if is_core else Data.FLOOR_RULES[f])))
+	_label(Vector2(40,y+58),rule,13,VIOLET if sealed or predicted_seal else (GOLD if boss_here else MUTED),182)
 	var frame := _frame()
 	var used: int = frame.floors[f].used if _replaying() else game.manager.used_capacity(f)
 	var capacity: int = frame.get("capacity",game.manager.capacity)
 	var bones: int = frame.floors[f].remains if _replaying() else game.remains[f]
-	_label(Vector2(40,y+81),"妖王专属" if is_core else "容量 %d / %d" % [used,capacity],14,GOLD if is_core else GREEN)
-	if not is_core:
+	_label(Vector2(40,y+81),"妖王专属" if is_core else ("封印锁定" if sealed else "容量 %d / %d" % [used,capacity]),14,VIOLET if sealed else (GOLD if is_core else GREEN))
+	if not is_core and not sealed:
 		for i in range(capacity):
 			_box(Rect2(40+i*23,y+88,18,7),GREEN if i<used else Color("35443b"),EDGE)
 	_label(Vector2(40,y+115),"勇者 %d" % heroes.size() if is_core else "勇者 %d · 遗骸 %d" % [heroes.size(),bones],13,RED if not heroes.is_empty() else MUTED)
-	_box(Rect2(243,y+12,726,112),Color("141f1c"))
+	_box(Rect2(243,y+12,726,112),Color("281f2b") if sealed else Color("141f1c"))
 	_box(Rect2(617,y+12,352,112),Color("282021"))
-	_label(Vector2(253,y+25),"妖阵 · 后 → 前",11,GREEN)
-	_label(Vector2(627,y+25),"勇者 · 前 → 后",11,RED)
+	_label(Vector2(253,y+25),"镇塔封印" if sealed else "妖阵 · 后 → 前",11,VIOLET if sealed else GREEN)
+	_label(Vector2(627,y+25),"仙人连战" if boss_here else "勇者 · 前 → 后",11,GOLD if boss_here else RED)
+	if sealed:
+		for i in range(7):
+			var x := 252.0+i*47.0
+			draw_line(Vector2(x,y+38),Vector2(minf(595.0,x+36),y+112),Color(VIOLET,0.18),2.0,true)
 	draw_line(Vector2(611,y+18),Vector2(611,y+119),GOLD.darkened(0.58),1)
 	_center(Rect2(597,y+60,28,27),"×",18,GOLD.darkened(0.22))
 	if defenders.is_empty():
-		_center(Rect2(244,y+34,350,80),"拖入妖怪布防" if not is_core and not _replaying() else "无人驻守",16,MUTED)
+		_center(Rect2(244,y+34,350,80),"封印 · 该层永久失守" if sealed else ("拖入妖怪布防" if not is_core and not _replaying() else "无人驻守"),16,VIOLET if sealed else MUTED)
 	if heroes.is_empty():
 		_center(Rect2(627,y+34,332,80),"暂无勇者",16,MUTED)
 	for i in range(mini(defenders.size(),6)):
@@ -255,8 +301,9 @@ func _draw_floor(f: int) -> void:
 		_unit_token(u,token)
 		if not is_core:
 			unit_hits.append({"rect":token,"id":u.instance_id,"hero":false,"floor":f})
-	for i in range(mini(heroes.size(),6)):
-		var h := heroes[i]
+	var visible_heroes := _visible_units(heroes,true)
+	for i in range(visible_heroes.size()):
+		var h: MonsterInstance = visible_heroes[i]
 		var token := _token_rect(f,true,i,heroes.size())
 		_unit_token(h,token)
 		unit_hits.append({"rect":token,"id":h.instance_id,"hero":true,"floor":f})
@@ -274,7 +321,10 @@ func _unit_token(u: MonsterInstance, r: Rect2) -> void:
 	var fill := Color("392c2c") if u.is_hero else Color("263a32")
 	if selected or active:
 		fill = fill.lightened(0.16)
-	_box(r,fill,GOLD if selected or active else u.data.color.darkened(0.36))
+	var is_boss := u.data.monster_id==&"boss"
+	if is_boss:
+		fill=Color("554229")
+	_box(r,fill,GOLD if selected or active or is_boss else u.data.color.darkened(0.36))
 	var medallion := r.position+Vector2(r.size.x*0.5,17)
 	draw_circle(medallion,14,u.data.color.darkened(0.63))
 	draw_arc(medallion,14,0,TAU,24,u.data.color,1.2,true)
@@ -320,8 +370,9 @@ func _replay_position(id: int, previous_only: bool = false) -> Vector2:
 		for f in range(Battle.FLOOR_COUNT):
 			for hero in [false,true]:
 				var units: Array = previous.floors[f].heroes if hero else previous.floors[f].defenders
-				for i in range(mini(units.size(),6)):
-					if units[i].instance_id == id:
+				var visible := _visible_units(units,hero)
+				for i in range(visible.size()):
+					if visible[i].instance_id == id:
 						return _token_rect(f,hero,i,units.size()).get_center()
 	return Vector2(-1,-1)
 
@@ -387,7 +438,8 @@ func _inspector() -> void:
 	var u: MonsterInstance = game.manager.get_monster(selected_id)
 	if hero != null:
 		_label(Vector2(1010,150),hero.data.display_name,25,hero.data.color)
-		_label(Vector2(1010,174),"勇者 · %dF · 前排优先（特殊能力除外）" % (hero.floor_index+1),14,RED,392)
+		var hero_type := "首领 · %dF · 破阵连战 · 免疫束缚" % (hero.floor_index+1) if hero.data.monster_id==&"boss" else "勇者 · %dF · 前排优先（特殊能力除外）" % (hero.floor_index+1)
+		_label(Vector2(1010,174),hero_type,14,GOLD if hero.data.monster_id==&"boss" else RED,392)
 		_label(Vector2(1010,202),"生命 %d/%d · 攻击 %d · 护甲 %d" % [hero.current_hp,hero.data.max_hp,hero.attack,hero.armor],14,TEXT)
 		_bar(Rect2(1010,210,391,8),float(hero.current_hp)/hero.data.max_hp,RED)
 		for info in Data.HEROES:
@@ -421,7 +473,7 @@ func _inspector() -> void:
 	else:
 		var f := selected_floor
 		_label(Vector2(1010,150),"%dF · %s" % [f+1,Data.FLOOR_NAMES[f]],25,Color(Data.FLOOR_COLORS[f]))
-		_label(Vector2(1010,176),Data.FLOOR_RULES[f],15,MUTED)
+		_label(Vector2(1010,176),"永久封印：无法部署、移入或复生" if game.is_floor_sealed(f) else ("妖王连续迎击·全体震波" if f==Battle.KING_FLOOR else Data.FLOOR_RULES[f]),15,VIOLET if game.is_floor_sealed(f) else MUTED,391)
 		_label(Vector2(1010,208),"当前敌情",17,RED)
 		var enemy_rows: Dictionary = {}
 		for enemy in game.get_enemies(f):
@@ -522,6 +574,9 @@ func _deploy(f: int) -> void:
 	selected_floor = f
 	if f == Battle.KING_FLOOR:
 		_show("妖王殿仅供妖王驻守。")
+		return
+	if game.is_floor_sealed(f):
+		_show("该楼层已被镇塔仙人封印，本局无法布防。")
 		return
 	if selected_id < 0:
 		return
