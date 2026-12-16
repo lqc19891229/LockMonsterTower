@@ -283,7 +283,20 @@ func _draw_floor(f: int) -> void:
 	_label(Vector2(40,y+115),"勇者 %d" % heroes.size() if is_core else "勇者 %d · 遗骸 %d" % [heroes.size(),bones],13,RED if not heroes.is_empty() else MUTED)
 	_box(Rect2(243,y+12,726,112),Color("281f2b") if sealed else Color("141f1c"))
 	_box(Rect2(617,y+12,352,112),Color("282021"))
-	_label(Vector2(253,y+25),"镇塔封印" if sealed else "妖阵 · 后 → 前",11,VIOLET if sealed else GREEN)
+	var formation_label := "镇塔封印" if sealed else "妖阵 · 后 → 前"
+	var formation_color := VIOLET if sealed else GREEN
+	if _can_act() and selected_id >= 0 and not is_core and not sealed:
+		var selected_unit: MonsterInstance = game.manager.get_monster(selected_id)
+		if selected_unit != null and selected_unit.alive:
+			var issue: String = game.deployment_issue(selected_id,f)
+			if issue.is_empty():
+				var cost: int = game.relocation_cost(selected_unit)
+				formation_label = "可调防 · %d妖力" % cost if cost > 0 else "可部署 · 免费"
+				formation_color = GREEN
+			else:
+				formation_label = issue
+				formation_color = MUTED if selected_unit.floor_index == f else RED
+	_label(Vector2(253,y+25),formation_label,11,formation_color,342)
 	_label(Vector2(627,y+25),"仙人连战" if boss_here else "勇者 · 前 → 后",11,GOLD if boss_here else RED)
 	if sealed:
 		for i in range(7):
@@ -468,7 +481,8 @@ func _inspector() -> void:
 		var order := formation.find(u)
 		_button(Rect2(1010,310,94,34),"前移 [→]","shift_front",game.can_act and order>0)
 		_button(Rect2(1109,310,94,34),"后移 [←]","shift_back",game.can_act and order>=0 and order<formation.size()-1)
-		_button(Rect2(1208,310,94,34),"召回","recall",game.can_act and u.floor_index>=0 and game.waiting.size()<Battle.MAX_WAITING)
+		var recall_label := "召回 -%d" % game.relocation_cost(u) if u.floor_index>=0 else "召回"
+		_button(Rect2(1208,310,94,34),recall_label,"recall",game.can_recall(u.instance_id))
 		_button(Rect2(1307,310,94,34),"炼化 +4","recycle",game.can_act and u.floor_index<0)
 	else:
 		var f := selected_floor
@@ -493,10 +507,15 @@ func _inspector() -> void:
 		_label(Vector2(1010,332),"点击候补或已部署妖怪查看详情。",13,MUTED)
 	_box(Rect2(1010,359,391,1),EDGE)
 	_label(Vector2(1010,385),"战报",17,GOLD)
-	for i in range(mini(10,game.logs.size())):
+	for i in range(mini(8,game.logs.size())):
 		_label(Vector2(1010,409+i*21),game.logs[i],12,TEXT if i==0 else MUTED,390)
-	var next_names: Array[String] = game.get_next_batch_names()
-	_label(Vector2(1010,635),"下一批：" + ("、".join(next_names) if not next_names.is_empty() else "无新增勇者"),13,GOLD,391)
+	var next_batch: Dictionary = game.get_next_batch_info()
+	if next_batch.is_empty():
+		_label(Vector2(1010,635),"下一批：无新增勇者",13,GOLD,391)
+	else:
+		_label(Vector2(1010,598),"第%d批 · %s" % [next_batch.batch,next_batch.name],14,GOLD,391)
+		_label(Vector2(1010,618),"前→后：%s" % " / ".join(next_batch.names),13,TEXT,391)
+		_label(Vector2(1010,638),next_batch.threat,13,RED,391)
 	_label(Vector2(1010,660),"击败 %d · 已生成 %d · 到达4F %d" % [game.kills,game.spawned,game.breakthroughs],13,MUTED,391)
 
 func _roster() -> void:
@@ -522,7 +541,7 @@ func _roster() -> void:
 		_label(r.position+Vector2(8,113),"个体 #%d" % u.instance_id,11,MUTED)
 		unit_hits.append({"rect":r,"id":u.instance_id,"hero":false,"floor":-1})
 	_button(Rect2(995,729,421,48),"催生妖怪 · %d妖力 [G]" % game.spawn_cost,"generate",_can_act() and game.qi>=game.spawn_cost and waiting.size()<Battle.MAX_WAITING,true)
-	_label(Vector2(995,804),"点击或拖动妖怪到1–3F，4F仅供妖王。",14,MUTED,421)
+	_label(Vector2(995,804),"1–3F 部署免费 · 调防/召回 %d妖力/容量。" % game.relocation_rate,14,MUTED,421)
 	_label(Vector2(995,828),"1–4 选层 · Space 结算 · ←→ 调整站位",13,MUTED,421)
 	_label(Vector2(995,851),"疾袭 → 勇者先攻 → 妖怪反击 → 推进。",13,MUTED,421)
 	_label(Vector2(24,886),"站位靠近交锋线为前排；棋子下方显示预演结果。点击勇者可查看敌方技能。",12,MUTED)
@@ -583,11 +602,14 @@ func _deploy(f: int) -> void:
 	var u: MonsterInstance = game.manager.get_monster(selected_id)
 	if u != null and u.floor_index == f:
 		return
+	var issue: String = game.deployment_issue(selected_id,f)
+	if not issue.is_empty():
+		_show("无法布防：" + issue)
+		return
+	var cost: int = game.relocation_cost(u)
 	if game.deploy(selected_id,f):
-		_show("部署成功 · %dF" % (f+1))
+		_show("调防至%dF · -%d妖力" % [f+1,cost] if cost>0 else "部署成功 · %dF · 免费" % (f+1))
 		_refresh_prediction()
-	else:
-		_show("无法部署：容量不足或非玩家行动阶段。")
 
 func _action(action: String) -> void:
 	if _replaying():
@@ -616,7 +638,7 @@ func _action(action: String) -> void:
 			game.shift(selected_id,1)
 		"recall":
 			if not game.recall(selected_id):
-				_show("无法召回，检查候补容量。")
+				_show("无法召回：候补已满、妖力不足或当前不可布防。")
 		"recycle":
 			if game.recycle(selected_id):
 				selected_id = -1

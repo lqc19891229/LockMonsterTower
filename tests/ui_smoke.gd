@@ -40,10 +40,22 @@ func _run() -> void:
 	check(main.game.manager.get_floor_monsters(0).front()==second,"UI frontward shift changes actual order")
 	check(main.prediction.units.has(second.instance_id),"preview refreshes on formation change")
 	main.selected_id=u.instance_id
+	var qi_before_move: int = main.game.qi
 	main._deploy(1)
-	check(u.floor_index==1,"move unit")
+	check(u.floor_index==1 and main.game.qi==qi_before_move-6,"move unit charges qi")
+	var saved_qi: int = main.game.qi
+	main.game.qi=0
+	main.queue_redraw()
+	await process_frame
+	await process_frame
+	check(_button_state(main,"recall")==0,"unaffordable recall button disabled")
+	main._deploy(2)
+	check(u.floor_index==1 and main.game.qi==0 and "妖力不足" in main.notice,"unaffordable UI movement preserves unit and shows reason")
 	main._action("recall")
-	check(u.floor_index==-1,"recall")
+	check(u.floor_index==1 and main.game.qi==0,"unaffordable recall action blocked")
+	main.game.qi=saved_qi
+	main._action("recall")
+	check(u.floor_index==-1 and main.game.qi==saved_qi-6,"recall charges qi")
 	main.queue_redraw()
 	await process_frame
 	await process_frame

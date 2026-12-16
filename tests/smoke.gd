@@ -8,6 +8,8 @@ var checks := 0
 func _initialize() -> void:
 	_test_templates()
 	_test_roster()
+	_test_relocation()
+	_test_formations()
 	_test_rounds()
 	_test_skills()
 	_test_formation_and_initiative()
@@ -102,6 +104,81 @@ func _test_roster() -> void:
 	check(not b.recall(first.instance_id) and first.floor_index==0,"full waiting pool rejects recall")
 	b.turn.set_phase(TurnManager.Phase.COMBAT)
 	check(not b.generate() and not b.deploy(first.instance_id,2) and not b.recall(first.instance_id),"combat phase blocks player mutations")
+
+func _test_relocation() -> void:
+	var b = fresh()
+	clear_setup(b)
+	var bear: MonsterInstance = b.manager.generate(&"black_bear")
+	var spider: MonsterInstance = b.manager.generate(&"spider")
+	b.qi=0
+	check(b.deploy(bear.instance_id,0) and b.deploy(spider.instance_id,0) and b.qi==0,"initial placement is free even with zero qi")
+	check(b.relocation_cost(bear)==6 and b.relocation_cost(spider)==3,"relocation is priced by capacity")
+	check(b.deployment_issue(bear.instance_id,1)=="妖力不足" and not b.deploy(bear.instance_id,1) and b.qi==0 and bear.floor_index==0,"unaffordable movement is atomic")
+	check(not b.can_recall(bear.instance_id) and not b.recall(bear.instance_id) and bear.floor_index==0,"recall cannot bypass cross-floor cost")
+	check(b.shift(spider.instance_id,-1) and b.qi==0,"same-floor rearrangement is free")
+	b.qi=6
+	check(b.deploy(bear.instance_id,1) and b.qi==0 and bear.floor_index==1,"affordable movement spends exact cost")
+	check(not b.deploy(bear.instance_id,1) and b.qi==0,"same-floor deploy cannot consume qi")
+	b.qi=6
+	check(b.can_recall(bear.instance_id) and b.recall(bear.instance_id) and b.qi==0,"recall spends the same capacity-based cost")
+	check(b.deploy(bear.instance_id,2) and b.qi==0 and bear.armor==10,"recalled unit redeploys for free without repeated on-deploy bonus")
+	b.qi=10
+	var blocker:=demon(b,&"tiger",0)
+	var blocker2:=demon(b,&"black_bear",1)
+	demon(b,&"tiger",1)
+	check(not b.deploy(bear.instance_id,1) and b.qi==10 and bear.floor_index==2,"full destination does not charge qi")
+	check(not b.deploy(blocker.instance_id,3) and b.qi==10,"king floor does not charge qi")
+	check(not b.deploy(blocker2.instance_id,-1) and b.qi==10,"invalid destination does not charge qi")
+	b.turn.set_phase(TurnManager.Phase.REWARD)
+	b.upgrades.assign([{"id":"transport","name":"缩地阵"}])
+	check(b.choose_upgrade(0) and b.relocation_rate==2 and b.relocation_cost(bear)==4,"transport reward reduces price per capacity point")
+	b.relocation_rate=1
+	b._prepare_rewards()
+	var capped := true
+	for option in b.upgrades:
+		if option.id=="transport":
+			capped=false
+	check(capped,"capped transport upgrade is filtered")
+	b.reset(42)
+	check(b.relocation_rate==3,"new run restores relocation price")
+
+func _test_formations() -> void:
+	var b = fresh(42)
+	var same = fresh(42)
+	check(b.enemy_plan==same.enemy_plan and b.formation_plan==same.formation_plan,"formations deterministic by seed")
+	var valid := true
+	var distinct := true
+	for i in range(Battle.MAX_BATCHES):
+		var kinds: Array = b.enemy_plan[i]
+		var formation: Dictionary = b.formation_plan[i]
+		var expected_count := 1 if i<4 else (3 if i==9 else 2)
+		if kinds.size()!=expected_count or kinds!=formation.kinds or formation.threat.is_empty():
+			valid=false
+		if i>0 and formation.name==b.formation_plan[i-1].name:
+			distinct=false
+		if (Battle.BOSS_KIND in kinds)!=(i==9):
+			valid=false
+	check(valid and b.enemy_plan.back().back()==Battle.BOSS_KIND,"wave counts and final boss preserved with named squads")
+	check(distinct,"consecutive waves do not repeat the same formation")
+	var forecast: Dictionary = b.get_next_batch_info()
+	check(forecast.batch==2 and forecast.names==b.get_next_batch_names(),"forecast exposes batch number and exact ordered names")
+	forecast.kinds.clear()
+	forecast.names.clear()
+	check(not b.get_next_batch_info().kinds.is_empty() and not b.get_next_batch_names().is_empty(),"forecast is a defensive copy")
+	var before: Array = b.enemy_plan.duplicate(true)
+	b.generate()
+	check(b.enemy_plan==before,"summoning cannot reroll formations")
+	for i in range(1,Battle.MAX_BATCHES):
+		b.enemies[0].clear()
+		b.turn.round_number=i
+		var announcement: Dictionary=b.get_next_batch_info()
+		b.turn.round_number=i+1
+		b._spawn_batch()
+		var actual: Array[String]=[]
+		for h in b.get_enemies(0):
+			actual.append(h.data.display_name)
+		check(actual==announcement.names,"batch %d spawn follows announced front-to-back order" % (i+1))
+	check(b.get_next_batch_info().is_empty(),"no forecast after last batch")
 
 func _test_rounds() -> void:
 	var b = fresh()

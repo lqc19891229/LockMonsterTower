@@ -30,11 +30,26 @@ const HEROES = [
 	{"id":"healer","name":"丹修","glyph":"丹","hp":34,"atk":5,"color":"96d4c0","info":"优先治疗受伤友军并清除其毒素，满血时攻击"},
 	{"id":"boss","name":"镇塔仙人","glyph":"仙","hp":170,"atk":20,"color":"f0d39c","info":"范围攻击、免疫束缚、连战破层后永久封印"}
 ]
+# 编队按前排至后排排列；使用现有勇者类型和属性，不引入新的单位。
+# 中期强调针对性，后期加入辅助与群攻压力；随机选择一组而非独立抽取成员。
+const HERO_FORMATIONS = [
+	{"name":"剑修先锋", "kinds":[0], "threat":"单体攻击"},
+	{"name":"体修试阵", "kinds":[1], "threat":"前排减伤"},
+	{"name":"符法探路", "kinds":[2], "threat":"群攻压制"},
+	{"name":"佛门巡塔", "kinds":[3], "threat":"阻断复生"},
+	{"name":"剑盾合击", "kinds":[1,0], "threat":"体修护住后排输出"},
+	{"name":"符剑双锋", "kinds":[0,2], "threat":"单体与群攻并进"},
+	{"name":"金刚破阵", "kinds":[1,3], "threat":"减伤前排、阻断复生"},
+	{"name":"灵丹铁卫", "kinds":[1,4], "threat":"耐久前排、后排净化治疗"},
+	{"name":"焚符阵", "kinds":[1,2], "threat":"耐久前排、后排群攻"},
+	{"name":"佛门护丹", "kinds":[3,4], "threat":"阻断复生、后排净化治疗"}
+]
 # 无品质/功法：保留原型的回合内资源或防线强化。
 const UPGRADES = [
 	{"id":"regen", "name":"聚气成海", "desc":"每回合额外恢复4妖力"},
 	{"id":"capacity", "name":"扩张洞府", "desc":"前三层容量+1（最高6）"},
 	{"id":"king", "name":"妖王复苏", "desc":"妖王恢复60生命"},
 	{"id":"summon", "name":"催生之术", "desc":"手动催生消耗-2（最低4）"},
-	{"id":"armor", "name":"镇塔结界", "desc":"所有已部署妖怪立即获得8护甲"}
+	{"id":"armor", "name":"镇塔结界", "desc":"所有已部署妖怪立即获得8护甲"},
+	{"id":"transport", "name":"缩地阵", "desc":"每点容量调防/召回费 -1"}
 ]
