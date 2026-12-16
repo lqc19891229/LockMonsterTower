@@ -1,7 +1,7 @@
 class_name TurnManager
 extends RefCounted
 
-enum Phase { ROUND_START, PLAYER_ACTION, COMBAT, EFFECT_RESOLUTION, ENEMY_ADVANCE, ROUND_END, REWARD, FINISHED }
+enum Phase { ROUND_START, PLAYER_ACTION, COMBAT, EFFECT_RESOLUTION, ENEMY_ADVANCE, ROUND_END, REWARD, FINISHED, BOSS_DUEL, CORE_DUEL }
 signal phase_changed(phase: Phase)
 signal round_started(round_number: int)
 signal round_ended(round_number: int)
