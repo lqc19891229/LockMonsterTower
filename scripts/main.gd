@@ -12,7 +12,7 @@ const GREEN = Color("8fc6a1")
 const RED = Color("e58a83")
 const VIOLET = Color("bc9cde")
 const ROW_Y = 142.0
-const ROW_H = 62.0
+const ROW_H = 139.0
 var game = Battle.new()
 var font: Font
 var paused = false
@@ -117,7 +117,7 @@ func _header() -> void:
 	_box(Rect2(0,0,1440,91),Color("18212c"))
 	_box(Rect2(0,89,1440,2),Color("826b51"))
 	_label(Vector2(24,35),"锁妖塔",30,GOLD)
-	_label(Vector2(26,61),"万妖之劫 / NINEFOLD SIEGE",13,MUTED)
+	_label(Vector2(26,61),"万妖之劫 / DEMON SIEGE",13,MUTED)
 	_label(Vector2(276,29),"第 %02d / %02d 波" % [game.wave,Battle.MAX_WAVES],21,TEXT)
 	var status = {"ready":"备战", "battle":"已暂停" if paused else "交战中", "reward":"突破选择", "lost":"失守", "won":"破封成功"}.get(game.state,"备战")
 	_label(Vector2(278,56),"%s  ·  击败 %d" % [status,game.kills],15,MUTED)
@@ -132,16 +132,16 @@ func _header() -> void:
 	_button(Rect2(1253,20,161,40),"重新开始 [R]","restart",true)
 
 func _tower() -> void:
-	_label(Vector2(24,122),"九层战场",21,TEXT)
-	_label(Vector2(175,122),"点击查看楼层 · 选择或拖拽新生妖怪部署 · 勇者由 1F 向 9F 推进",14,MUTED)
-	for f in range(8,-1,-1):
+	_label(Vector2(24,122),"四层战场",21,TEXT)
+	_label(Vector2(175,122),"点击查看楼层 · 选择或拖拽新生妖怪部署 · 勇者由 1F 向 4F 推进",14,MUTED)
+	for f in range(Battle.KING_FLOOR,-1,-1):
 		_draw_floor(f)
 
 func _floor_rect(f: int) -> Rect2:
-	return Rect2(24,ROW_Y+float(8-f)*ROW_H,934,ROW_H-5)
+	return Rect2(24,ROW_Y+float(Battle.KING_FLOOR-f)*ROW_H,934,ROW_H-5)
 
 func _floor_at(pos: Vector2) -> int:
-	for f in range(9):
+	for f in range(Battle.FLOOR_COUNT):
 		if _floor_rect(f).has_point(pos):
 			return f
 	return -1
@@ -152,44 +152,52 @@ func _draw_floor(f: int) -> void:
 	var y = r.position.y
 	var fc = Color(Data.FLOOR_COLORS[f])
 	var active = not fd.heroes.is_empty()
-	var bg = Color("252b38") if active else Color("19232d")
+	var is_core = f == Battle.KING_FLOOR
+	var bg = Color("302a2b") if is_core else (Color("252b38") if active else Color("19232d"))
 	if f == hover_floor:
 		bg = bg.lightened(0.08)
-	var selected = f == selected_floor
-	_box(r,bg,GOLD if selected else EDGE)
+	_box(r,bg,GOLD if f == selected_floor else EDGE)
 	_box(Rect2(24,y,4,r.size.y),fc)
-	_label(Vector2(36,y+25),"%dF" % (f+1),23,fc)
-	_label(Vector2(91,y+20),Data.FLOOR_NAMES[f],17,TEXT)
-	_label(Vector2(91,y+41),Data.FLOOR_RULES[f],12,MUTED,144)
-	var field = Rect2(248,y+4,527,49)
-	_box(field,Color("111b24"))
+	_label(Vector2(40,y+31),"%dF" % (f+1),26,fc)
+	_label(Vector2(40,y+61),Data.FLOOR_NAMES[f],22,TEXT)
+	_label(Vector2(40,y+85),Data.FLOOR_RULES[f],14,MUTED,198)
+	_label(Vector2(40,y+111),"妖王专属" if is_core else "防守楼层 · 可部署",13,fc)
+	var field = Rect2(248,y+8,527,118)
+	_box(field,Color("151c25") if not is_core else Color("211b22"))
 	for i in range(1,11):
 		var x = field.position.x+field.size.x*i/11.0
-		draw_line(Vector2(x,y+5),Vector2(x,y+52),Color(0.4,0.5,0.6,0.085))
-	draw_line(Vector2(249,y+29),Vector2(774,y+29),Color("2c3945"),1)
-	# 妖怪与勇者分别占用两条可读的视觉轨道，逻辑仍为一维战斗。
+		draw_line(Vector2(x,field.position.y),Vector2(x,field.end.y),Color(0.4,0.5,0.6,0.085))
+	draw_line(Vector2(field.position.x,field.position.y+59),Vector2(field.end.x,field.position.y+59),Color("2c3945"),1)
+	# 两条视觉轨道显示妖怪、勇者，位置逻辑保持独立。
 	for hit in fd.hits:
 		var a = _unit_pos(field,hit.from,hit.from_slot,hit.from_hero)
 		var b = _unit_pos(field,hit.to,hit.to_slot,hit.to_hero)
+		if is_core:
+			if not hit.from_hero:
+				a.y = field.position.y+59.0
+			if not hit.to_hero:
+				b.y = field.position.y+59.0
 		var c = Color(hit.color)
 		c.a = clampf(hit.life/0.18,0.05,1.0)*0.8
-		draw_line(a,b,c,1.5,true)
-	if f == 8:
+		draw_line(a,b,c,1.8,true)
+	if is_core:
 		_draw_token(game.king,field,true)
 	for u in fd.allies:
 		_draw_token(u,field,false)
 	for h in fd.heroes:
 		_draw_token(h,field,false)
-	_label(Vector2(788,y+20),"妖 %d/%d" % [fd.allies.size(),game.capacity],14,GREEN)
-	_label(Vector2(868,y+20),"勇 %d" % fd.heroes.size(),14,RED if active else MUTED)
-	var status = "交战" if active else "驻守" if not fd.allies.is_empty() else "空层"
+	_label(Vector2(788,y+29),"妖王" if is_core else "妖 %d/%d" % [fd.allies.size(),game.capacity],16,GOLD if is_core else GREEN)
+	_label(Vector2(868,y+29),"勇 %d" % fd.heroes.size(),15,RED if active else MUTED)
+	var status = "交战中" if active else "驻守" if not fd.allies.is_empty() else "空层"
 	var color = RED if active else MUTED
-	if active and fd.allies.is_empty() and f < 8:
+	if active and fd.allies.is_empty() and not is_core:
 		status = "突破中"
-	if f == 8 and active:
-		status = "妖王告急"
+	if is_core:
+		status = "妖王告急" if active else "安全 · 不可部署"
+		_label(Vector2(788,y+82),"HP %d/%d" % [ceil(game.king.hp),game.king.max_hp],13,GOLD,160)
+		_bar(Rect2(788,y+92,150,8),game.king.hp/game.king.max_hp,RED)
 	var u = _waiting_unit(selected_id)
-	if not u.is_empty():
+	if not u.is_empty() and not is_core:
 		var hint = game.recommendation(u,f)
 		if fd.allies.size() >= game.capacity:
 			status = "容量已满"
@@ -197,20 +205,22 @@ func _draw_floor(f: int) -> void:
 		elif hint != "":
 			status = hint
 			color = RED if hint.ends_with("受克") else GREEN
-	_label(Vector2(788,y+42),status,13,color,160)
+	if is_core:
+		color = RED if active else GOLD
+	_label(Vector2(788,y+54),status,14,color,160)
 
 func _unit_pos(field: Rect2, unit_x: float, slot: int, is_hero: bool) -> Vector2:
-	var y = 33.0 if is_hero else 17.0
-	y += float(slot%3-1)*5.0
+	var y = 87.0 if is_hero else 31.0
+	y += float(slot%3-1)*10.0
 	# 单位位置略微偏移，防止同 x 的相邻槽位完全覆盖。
-	return field.position+Vector2(11.0+clampf(unit_x,0.0,1.0)*(field.size.x-22.0)+float(slot/3)*5.0,y)
+	return field.position+Vector2(clampf(22.0+clampf(unit_x,0.0,1.0)*(field.size.x-44.0)+float(slot/3)*6.0,22.0,field.size.x-22.0),y)
 
 func _draw_token(u: Dictionary, field: Rect2, is_king: bool) -> void:
 	var p = _unit_pos(field,u.x,u.slot,u.hero)
 	if is_king:
-		p.y = field.position.y+24.0
+		p.y = field.position.y+59.0
 	var color = Color(u.color)
-	var radius = 13.0 if is_king else 10.0
+	var radius = 23.0 if is_king else 15.0
 	if u.entry > 0.0:
 		color.a = 0.5
 	var interior = Color("182735") if u.hero else Color("26342e")
@@ -222,7 +232,7 @@ func _draw_token(u: Dictionary, field: Rect2, is_king: bool) -> void:
 	draw_arc(p,radius,0.0,TAU,24,color,1.4,true)
 	if not u.hero and u.rarity >= 2 and not is_king:
 		draw_arc(p,radius+2,0.0,TAU,24,Color(Data.RARITY_COLORS[u.rarity]),1.0,true)
-	_center(Rect2(p-Vector2(radius,radius),Vector2(radius*2,radius*2)),u.glyph,13 if is_king else 11,color)
+	_center(Rect2(p-Vector2(radius,radius),Vector2(radius*2,radius*2)),u.glyph,23 if is_king else 16,color)
 	_bar(Rect2(p.x-radius,p.y-radius-4,radius*2,3),u.hp/u.max_hp,RED if u.hero else GREEN)
 	if u.poison_time > 0.0:
 		draw_circle(p+Vector2(8,7),3,Color("a7da72"))
@@ -235,9 +245,15 @@ func _inspector() -> void:
 	_box(Rect2(975,104,441,594),PANEL,EDGE)
 	_label(Vector2(991,134),"%dF  %s" % [f+1,Data.FLOOR_NAMES[f]],24,Color(Data.FLOOR_COLORS[f]))
 	_label(Vector2(992,159),Data.FLOOR_RULES[f],15,MUTED)
-	_label(Vector2(992,187),"驻守妖怪  %d / %d" % [fd.allies.size(),game.capacity],17,GREEN)
+	var is_core = f == Battle.KING_FLOOR
+	_label(Vector2(992,187),"妖王核心 · 最终防线" if is_core else "驻守妖怪  %d / %d" % [fd.allies.size(),game.capacity],17,GOLD if is_core else GREEN)
 	var y = 209.0
-	if fd.allies.is_empty():
+	if is_core:
+		_label(Vector2(992,y+7),"生命 %d / %d" % [ceil(game.king.hp),game.king.max_hp],17,TEXT)
+		_bar(Rect2(992,y+21,405,10),game.king.hp/game.king.max_hp,RED)
+		_label(Vector2(992,y+58),"攻击 %d · 只由妖王镇守" % game.king.atk,15,GOLD)
+		_label(Vector2(992,y+84),"无法部署小妖，妖王陨落则失败。",14,MUTED)
+	elif fd.allies.is_empty():
 		_label(Vector2(992,y),"尚无驻守妖怪。",14,MUTED)
 		y += 25
 	for u in fd.allies:
@@ -308,7 +324,7 @@ func _roster() -> void:
 	_button(Rect2(1217,751,199,37),"炼化所选妖怪","recycle",allowed and not sel.is_empty())
 	var focus = "全种族" if game.focus_species < 0 else Data.SPECIES[game.focus_species].name
 	_button(Rect2(1018,795,398,31),"生成倾向：%s  ▸" % focus,"focus",allowed)
-	_label(Vector2(1019,848),"Space 开始/暂停 · 1-9 查看或部署 · G 催生",12,MUTED,398)
+	_label(Vector2(1019,848),"Space 开始/暂停 · 1-3 部署 · 4 查看 · G 催生",12,MUTED,398)
 	_label(Vector2(1019,870),"选择倾向后，65%直接选中该种，其余仍随机。",12,MUTED,398)
 	_label(Vector2(24,888),"原型规则：低层失守不等于失败。利用毒素、诅咒、聚魂等跨层效果逐步削弱勇者。",12,MUTED)
 
@@ -336,7 +352,7 @@ func _end_screen() -> void:
 	_box(Rect2(0,0,1440,900),Color(0.04,0.06,0.08,0.80))
 	_box(Rect2(420,245,600,386),PANEL,GOLD)
 	var won = game.state == "won"
-	_center(Rect2(420,268,600,70),"九层封印破除" if won else "妖王陨落",38,GOLD if won else RED)
+	_center(Rect2(420,268,600,70),"四层封印破除" if won else "妖王陨落",38,GOLD if won else RED)
 	_center(Rect2(420,344,600,45),"抵御至第 %d 波  /  击败勇者 %d" % [game.wave,game.kills],21,TEXT)
 	_center(Rect2(420,394,600,40),"诞生小妖 %d  ·  防线被突破 %d 次" % [game.spawned,game.breakthroughs],17,MUTED)
 	_button(Rect2(560,485,320,56),"再启妖塔","reset_now",true,true)
@@ -370,6 +386,9 @@ func _show(message: String) -> void:
 func _deploy(f: int) -> void:
 	selected_floor = f
 	if selected_id >= 0:
+		if f == Battle.KING_FLOOR:
+			_show("4F 妖王专属，仅可查看；请部署到1–3F。")
+			return
 		var index = _waiting_index(selected_id)
 		if game.deploy(index,f):
 			selected_id = -1
@@ -487,5 +506,5 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if game.state == "battle":
 				paused = true
 		_:
-			if event.keycode >= KEY_1 and event.keycode <= KEY_9:
+			if event.keycode >= KEY_1 and event.keycode <= KEY_4:
 				_deploy(event.keycode-KEY_1)

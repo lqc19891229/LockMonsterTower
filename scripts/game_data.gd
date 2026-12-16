@@ -1,8 +1,14 @@
 extends RefCounted
 ## 所有原型数值在这里配置。楼层索引从 0 开始，对应 1F。
-const FLOOR_NAMES = ["山门", "阴风道", "毒雾窟", "白骨殿", "幻梦境", "血池", "聚魂台", "镇守殿", "妖王殿"]
-const FLOOR_RULES = ["守卫承伤 -20%", "鬼族伤害 +20%", "毒素伤害 +35%", "骨族生命 +25%", "魅惑伤害 +50%", "吸血效果 +50%", "献祭成长 +50%", "全体承伤 -15%", "全体攻击 +15%"]
-const FLOOR_COLORS = ["8c9fac", "998bc3", "8ab88c", "bdb19b", "bb8fb8", "c27f87", "ad92d3", "83b7c4", "dab275"]
+const FLOOR_NAMES = ["山门", "毒雾窟", "聚魂台", "妖王殿"]
+const FLOOR_RULES = ["守卫承伤 -20%", "蛊毒叠加 +35%", "聚魂成长 +50%", "妖王攻击 +15%"]
+const FLOOR_COLORS = ["8c9fac", "8ab88c", "ad92d3", "dab275"]
+# 楼层类型与部署权限统一由配置管理。
+const FLOOR_COUNT = 4
+const KING_FLOOR = FLOOR_COUNT - 1
+const GUARD_FLOOR = 0
+const POISON_FLOOR = 1
+const SOUL_FLOOR = 2
 const SPECIES = [
 	{"name":"白骨妖", "glyph":"骨", "race":"骨族", "role":"近战", "hp":95.0, "atk":16.0, "range":0.105, "speed":0.15, "period":0.95, "color":"c4b8a4", "skill":"分裂"},
 	{"name":"玄甲石妖", "glyph":"石", "race":"精怪", "role":"守卫", "hp":200.0, "atk":12.0, "range":0.10, "speed":0.10, "period":1.15, "color":"91a9a1", "skill":"护体"},
@@ -30,6 +36,6 @@ const UPGRADES = [
 	{"id":"skill", "name":"神通异变", "desc":"额外神通概率 +20%"},
 	{"id":"regen", "name":"聚气成海", "desc":"妖力恢复 +0.7 / 秒"},
 	{"id":"power", "name":"万妖之威", "desc":"所有现有和未来小妖攻击 +12%"},
-	{"id":"capacity", "name":"扩张洞府", "desc":"每层容量 +1（最高6）"},
+	{"id":"capacity", "name":"扩张洞府", "desc":"1–3层容量 +1（最高6）"},
 	{"id":"king", "name":"妖王复苏", "desc":"妖王最大生命 +80，并恢复120"}
 ]

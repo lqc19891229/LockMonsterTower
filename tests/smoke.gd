@@ -6,6 +6,7 @@ var failures = 0
 func _initialize() -> void:
 	_test_deployment()
 	_test_transfer()
+	_test_king_floor()
 	_test_skills()
 	_test_wave()
 	_test_defeat()
@@ -22,11 +23,13 @@ func check(condition: bool, label: String) -> void:
 func _test_deployment() -> void:
 	var b = Battle.new()
 	b.reset(17)
-	check(b.floors.size() == 9 and b.waiting.size() == 5,"initial nine floors and five demons")
+	check(b.floors.size() == 4 and b.waiting.size() == 5,"initial four floors and five demons")
 	for i in range(4):
 		check(b.deploy(0,0),"deploy within capacity")
 	check(not b.deploy(0,0) and b.waiting.size() == 1,"reject full floor without consuming demon")
-	check(not b.deploy(0,9),"reject invalid floor")
+	check(not b.deploy(0,4),"reject invalid floor")
+	check(not b.deploy(0,3) and b.waiting.size() == 1,"4F is reserved for king; demon not consumed")
+	check(b.deploy(0,2),"3F accepts demons")
 	var qi = b.qi
 	check(b.generate() and b.qi == qi-b.spawn_cost,"generate consumes energy")
 	check(b.recycle(0),"recycle restores energy")
@@ -49,6 +52,30 @@ func _test_transfer() -> void:
 	check(hero.hp < 160.0 and hero.hp > 150.0 and hero.poison_time > 0.0 and is_equal_approx(hero.curse,0.15),"health, poison and curse preserved")
 	check(hero.entry > 0.0,"new floor entry delay")
 
+func _test_king_floor() -> void:
+	var b = Battle.new()
+	b.reset(29)
+	b.start_wave()
+	b.schedule.clear()
+	b.auto_spawn = false
+	b._spawn_hero(0)
+	var hero = b.floors[0].heroes[0]
+	for f in range(3):
+		hero.x = 0.04
+		hero.entry = 0.0
+		b.step(Battle.STEP)
+		check(b.floors[f].heroes.is_empty() and b.floors[f+1].heroes.has(hero), "hero advances to %dF" % (f+2))
+	check(b.floors[3].allies.is_empty(), "4F has no deployable allies")
+	hero.entry = 0.0
+	hero.x = 0.15
+	hero.cd = 0.0
+	var initial_king_hp = b.king.hp
+	var initial_hero_hp = hero.hp
+	b.step(Battle.STEP)
+	check(b.king.hp < initial_king_hp, "hero attacks king on 4F")
+	check(hero.hp < initial_hero_hp, "king fights back")
+	check(b.floors.size() == 4 and b.floors[3].heroes.has(hero), "no fifth floor")
+	
 func _test_skills() -> void:
 	var b = Battle.new()
 	b.reset(34)
@@ -58,33 +85,35 @@ func _test_skills() -> void:
 	var ghost = b.make_demon(4,1)
 	ghost.skills = ["聚魂"]
 	b.waiting = [dead,ghost]
-	b.deploy(0,0)
 	b.deploy(0,1)
+	b.deploy(0,2)
 	b._spawn_hero(0)
-	var hero = b.floors[0].heroes[0]
+	var moved_hero = b.floors[0].heroes.pop_front()
+	b.floors[1].heroes.append(moved_hero)
+	var hero = b.floors[1].heroes[0]
 	var initial_hp = hero.hp
 	var initial_attack = ghost.atk
 	dead.hp = 0.0
-	b._resolve_deaths(0)
-	check(b.floors[0].allies.size() == 2,"split on death")
-	check("分裂" not in b.floors[0].allies[0].skills,"split cannot recurse")
+	b._resolve_deaths(1)
+	check(b.floors[1].allies.size() == 2,"split on death")
+	check("分裂" not in b.floors[1].allies[0].skills,"split cannot recurse")
 	check(hero.hp < initial_hp,"death explosion deals damage")
-	check(ghost.atk > initial_attack,"cross-floor soul gain")
+	check(is_equal_approx(ghost.atk,initial_attack+3.0),"cross-floor soul gain +3 on 3F")
 	var revived = b.make_demon(0,1)
 	revived.skills = ["不灭"]
 	b.waiting.append(revived)
-	b.deploy(0,3)
+	b.deploy(0,2)
 	revived.hp = 0.0
-	b._resolve_deaths(3)
+	b._resolve_deaths(2)
 	check(revived.hp > 0.0 and revived.revived,"first revival")
 	var blocked = b.make_demon(0,1)
 	blocked.skills = ["不灭"]
 	b.waiting.append(blocked)
-	b.deploy(0,3)
+	b.deploy(0,2)
 	blocked.hp = 0.0
 	blocked.killer = {"role":"佛修"}
-	b._resolve_deaths(3)
-	check(not b.floors[3].allies.has(blocked),"monk blocks revival")
+	b._resolve_deaths(2)
+	check(not b.floors[2].allies.has(blocked),"monk blocks revival")
 
 func _test_wave() -> void:
 	var b = Battle.new()

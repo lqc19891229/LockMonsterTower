@@ -1,6 +1,8 @@
 extends RefCounted
 ## 独立战斗模型：固定步长，不依赖 UI 或场景节点。
 const Data = preload("res://scripts/game_data.gd")
+const FLOOR_COUNT = Data.FLOOR_COUNT
+const KING_FLOOR = Data.KING_FLOOR
 const MAX_WAVES = 10
 const MAX_WAITING = 6
 const STEP = 0.10
@@ -64,7 +66,7 @@ func reset(seed_value: int = -1) -> void:
 	wave_kills = 0
 	wave_total = 0
 	wave_spawned = 0
-	for i in range(9):
+	for i in range(FLOOR_COUNT):
 		floors.append({"allies":[], "heroes":[], "peak":0, "hits":[]})
 	king = _base_unit("妖王", "王", "妖王", "核心", 520.0, 14.0, 0.22, 0.0, 1.1, "e6b67c", [], 4, false)
 	king.x = 0.07
@@ -131,7 +133,7 @@ func generate(manual: bool = true) -> bool:
 	return true
 
 func deploy(index: int, floor_index: int) -> bool:
-	if state not in ["ready", "battle"] or index < 0 or index >= waiting.size() or floor_index < 0 or floor_index >= 9:
+	if state not in ["ready", "battle"] or index < 0 or index >= waiting.size() or floor_index < 0 or floor_index >= KING_FLOOR:
 		return false
 	var floor_data = floors[floor_index]
 	if floor_data.allies.size() >= capacity:
@@ -139,9 +141,6 @@ func deploy(index: int, floor_index: int) -> bool:
 	var u = waiting.pop_at(index)
 	u.slot = _free_slot(floor_index)
 	u.x = 0.19 + float(u.slot % 3)*0.045
-	if floor_index == 3 and u.race == "骨族":
-		u.max_hp = roundf(u.base_hp*1.25)
-		u.hp = u.max_hp
 	u.entry = 0.8 if state == "battle" else 0.0
 	floor_data.allies.append(u)
 	_note("%s 已部署至 %dF。" % [u.name, floor_index+1])
@@ -205,8 +204,8 @@ func step(dt: float) -> void:
 	while not schedule.is_empty() and schedule[0].at <= elapsed:
 		var order = schedule.pop_front()
 		_spawn_hero(order.kind)
-	# 从高层往低层更新，保证刚登塔的勇者不会在同一步再次行动。
-	for f in range(8,-1,-1):
+	# 从4F往1F更新，保证刚登塔的勇者不会在同一步再次行动。
+	for f in range(KING_FLOOR,-1,-1):
 		_tick_floor(f,dt)
 		if king.hp <= 0.0:
 			king.hp = 0.0
@@ -232,11 +231,11 @@ func _tick_floor(f: int, dt: float) -> void:
 		_tick_unit(u,dt)
 	for h in fd.heroes.duplicate():
 		_tick_unit(h,dt)
-	if f == 8:
+	if f == KING_FLOOR:
 		_tick_unit(king,dt)
 	_resolve_deaths(f)
 	var defenders: Array = fd.allies.duplicate()
-	if f == 8 and king.hp > 0.0:
+	if f == KING_FLOOR and king.hp > 0.0:
 		defenders.append(king)
 	for u in defenders:
 		if u.hp > 0.0 and u.entry <= 0.0:
@@ -247,7 +246,7 @@ func _tick_floor(f: int, dt: float) -> void:
 	_resolve_deaths(f)
 	# 勇者突破后保持原生命与诅咒、毒素，转移不回血。
 	for h in fd.heroes.duplicate():
-		if h.hp > 0.0 and h.x <= 0.055 and f < 8 and fd.allies.is_empty():
+		if h.hp > 0.0 and h.x <= 0.055 and f < KING_FLOOR and fd.allies.is_empty():
 			fd.heroes.erase(h)
 			h.x = 0.94
 			h.entry = 1.0
@@ -302,15 +301,13 @@ func _act_demon(u: Dictionary, heroes: Array, f: int, dt: float) -> void:
 		return
 	u.cd = u.period
 	var dmg = u.atk
-	if f == 1 and u.race == "鬼族":
-		dmg *= 1.2
-	if f == 8:
+	if f == KING_FLOOR:
 		dmg *= 1.15
 	if t.role == "体修" and "破甲" not in u.skills:
 		dmg *= 0.65
 	_hit(u,t,dmg,f)
 	if "蛊毒" in u.skills and t.hp > 0.0:
-		t.poison = minf(16.0,t.poison+3.0*(1.35 if f == 2 else 1.0))
+		t.poison = minf(16.0,t.poison+3.0*(1.35 if f == Data.POISON_FLOOR else 1.0))
 		t.poison_time = 12.0
 		t.poison_owner = {"id":u.id,"hero":false,"role":u.role}
 	if "诅咒" in u.skills:
@@ -318,20 +315,20 @@ func _act_demon(u: Dictionary, heroes: Array, f: int, dt: float) -> void:
 	if "禁疗" in u.skills:
 		t.healblock = 5.0
 	if "嗜血" in u.skills:
-		u.hp = minf(u.max_hp,u.hp+dmg*(0.42 if f == 5 else 0.28))
+		u.hp = minf(u.max_hp,u.hp+dmg*0.28)
 	if "魅惑" in u.skills and t.hp > 0.0 and rng.randf() < 0.35:
 		t.silence = maxf(t.silence,1.2)
 		var others = heroes.filter(func(h): return h.id != t.id and h.hp > 0.0)
 		var other = _nearest(t,others)
 		if not other.is_empty():
-			_hit(u,other,t.atk*(1.5 if f == 4 else 1.0),f)
+			_hit(u,other,t.atk,f)
 
 func _act_hero(u: Dictionary, defenders: Array, f: int, dt: float) -> void:
 	if u.silence > 0.0:
 		return
 	var t = _nearest(u,defenders)
 	if t.is_empty():
-		if f < 8:
+		if f < KING_FLOOR:
 			u.x = move_toward(u.x,0.045,u.speed*dt*1.7)
 		return
 	if absf(t.x-u.x) > u.range:
@@ -365,8 +362,8 @@ func _act_hero(u: Dictionary, defenders: Array, f: int, dt: float) -> void:
 
 func _defense(t: Dictionary, damage: float, f: int) -> float:
 	var result = damage
-	if (f == 0 and t.role == "守卫") or f == 7:
-		result *= 0.8 if f == 0 else 0.85
+	if f == Data.GUARD_FLOOR and t.role == "守卫":
+		result *= 0.8
 	if "护体" in t.skills:
 		result *= 0.72
 	else:
@@ -417,11 +414,11 @@ func _resolve_deaths(f: int) -> void:
 			if not u.temporary:
 				qi = minf(max_qi,qi+2.0)
 			for layer in [f,f+1]:
-				if layer >= 9:
+				if layer >= KING_FLOOR:
 					continue
 				for ally in floors[layer].allies:
 					if ally.hp > 0.0 and "聚魂" in ally.skills:
-						ally.atk += 3.0 if layer == 6 else 2.0
+						ally.atk += 3.0 if layer == Data.SOUL_FLOOR else 2.0
 			if "自爆" in u.skills:
 				for h in fd.heroes:
 					_hit(u,h,30.0+u.atk*0.75,f)
@@ -468,7 +465,7 @@ func _finish_wave() -> void:
 	qi = minf(max_qi,qi+35.0)
 	if wave >= MAX_WAVES:
 		state = "won"
-		_note("镇塔仙人已败，九层封印破除！")
+		_note("镇塔仙人已败，四层封印破除！")
 		return
 	state = "reward"
 	upgrades.clear()
@@ -521,8 +518,10 @@ func _note(message: String) -> void:
 		logs.pop_back()
 
 func recommendation(u: Dictionary, f: int) -> String:
+	if f < 0 or f >= KING_FLOOR:
+		return "妖王专属，不可部署"
 	var skills = u.skills
-	var has_match = (f == 0 and u.role == "守卫") or (f == 1 and u.race == "鬼族") or (f == 2 and "蛊毒" in skills) or (f == 3 and u.race == "骨族") or (f == 4 and "魅惑" in skills) or (f == 5 and "嗜血" in skills) or (f == 6 and "聚魂" in skills) or (f == 7 and u.role == "守卫") or (f == 8 and u.rarity >= 2)
+	var has_match = (f == Data.GUARD_FLOOR and u.role == "守卫") or (f == Data.POISON_FLOOR and "蛊毒" in skills) or (f == Data.SOUL_FLOOR and "聚魂" in skills)
 	for h in floors[f].heroes:
 		if h.role == "佛修" and "不灭" in skills:
 			return "复活受克"
