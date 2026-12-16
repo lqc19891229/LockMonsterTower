@@ -7,6 +7,9 @@ const MAX_BATCHES = 10
 const MAX_WAITING = MonsterManager.MAX_WAITING
 const MAX_QI = 100
 const RECYCLE_VALUE = 4
+# 保护自定义数值下的无伤/无限治疗僵持；正常战斗直至一方结束。
+const MAX_DUEL_CYCLES = 32
+const BOSS_KIND = 5
 
 var manager := MonsterManager.new()
 var turn := TurnManager.new()
@@ -89,12 +92,23 @@ func get_enemies(floor_index: int) -> Array[MonsterInstance]:
 			result.append(hero)
 	return result
 
+## 只查找存活首领，不缓存对象，预演复制后也能得到正确状态。
+func get_boss() -> MonsterInstance:
+	for f in range(FLOOR_COUNT):
+		for hero in get_enemies(f):
+			if hero.data.monster_id == &"boss":
+				return hero
+	return null
+
+func is_floor_sealed(floor_index: int) -> bool:
+	return manager.is_floor_sealed(floor_index)
+
 func _defenders(floor_index: int) -> Array[MonsterInstance]:
 	var result: Array[MonsterInstance] = []
 	if floor_index == KING_FLOOR:
 		if king.alive:
 			result.append(king)
-	else:
+	elif not is_floor_sealed(floor_index):
 		result = manager.get_floor_monsters(floor_index)
 	return result
 
@@ -109,6 +123,8 @@ func _begin_round() -> void:
 		_note("候补已满，本回合免费生成跳过。")
 	if round_number <= MAX_BATCHES:
 		_spawn_batch()
+	if round_number == MAX_BATCHES-1:
+		_note("封塔预兆：镇塔仙人将在下一批登塔，提前加固防线！")
 	turn.set_phase(TurnManager.Phase.PLAYER_ACTION)
 
 ## 战前规划所有批次；独立 RNG 避免生成妖怪改变之后的勇者阵容。
@@ -128,7 +144,7 @@ func _build_enemy_plan() -> void:
 			for i in range(count):
 				kinds.append(batch_rng.randi_range(0,upper))
 		if batch == MAX_BATCHES:
-			kinds.append(5)
+			kinds.append(BOSS_KIND)
 		enemy_plan.append(kinds)
 
 func get_next_batch_names() -> Array[String]:
@@ -159,6 +175,8 @@ func spawn_hero(kind: int) -> MonsterInstance:
 	hero.floor_index = 0
 	enemies[0].append(hero)
 	entered += 1
+	if kind == BOSS_KIND:
+		_note("镇塔仙人降临！将逐层连战并封印战败楼层。")
 	return hero
 
 func generate() -> bool:
@@ -213,12 +231,12 @@ func _record_replay(message: String, kind: String = "stage", actor: MonsterInsta
 	var floor_views: Array[Dictionary] = []
 	for f in range(FLOOR_COUNT):
 		floor_views.append({"defenders":_copy_units(_defenders(f)), "heroes":_copy_units(get_enemies(f)),
-			"used":manager.used_capacity(f), "remains":remains[f]})
+			"used":manager.used_capacity(f), "remains":remains[f], "sealed":is_floor_sealed(f)})
 	replay_frames.append({"round":round_number, "stage":_replay_stage, "message":message, "kind":kind,
 		"actor":actor.instance_id if actor != null else -1, "target":target.instance_id if target != null else -1,
 		"hp_loss":hp_loss, "shield_loss":shield_loss, "target_dead":target != null and not target.alive,
 		"floors":floor_views, "waiting":_copy_units(waiting), "king":king.copy_state(), "qi":qi,
-		"capacity":manager.capacity, "kills":kills, "breakthroughs":breakthroughs})
+		"capacity":manager.capacity, "kills":kills, "breakthroughs":breakthroughs, "sealed_floors":manager.sealed_floors.duplicate()})
 
 func _stage_replay(stage: String, message: String) -> void:
 	_replay_stage = stage
@@ -243,61 +261,116 @@ func resolve_round(capture_replay: bool = false) -> bool:
 		_next_round()
 	return true
 
+## 每次交锋共享原有的本命技能路径，避免首领阶段另写数值逻辑。
+func _start_floor_skills(f: int) -> void:
+	for unit in _defenders(f):
+		skills.on_round_start(unit, _defenders(f))
+		if unit.has_skill(&"armor_up") or unit.has_skill(&"spring"):
+			_record_replay("%dF %s发动回合技能。" % [f+1, unit.data.display_name], "skill", unit)
+
+func _first_strike_on_floor(f: int, local_only: bool = false) -> void:
+	for unit in _defenders(f):
+		if unit.alive and unit.has_skill(&"first_strike"):
+			# 首领的追加交锋只作用于决战楼层，不追加跨层支援。
+			if not local_only or not get_enemies(f).is_empty():
+				_act_defender(unit,f)
+
+func _exchange_floor(f: int, show_stages: bool = true) -> void:
+	if show_stages and not get_enemies(f).is_empty() and not _defenders(f).is_empty():
+		_stage_replay("%dF 勇者先攻" % (f+1), "勇者向前排发动攻击。")
+	for hero in get_enemies(f):
+		if hero.alive:
+			_act_hero(hero, f)
+	if show_stages and not get_enemies(f).is_empty() and not _defenders(f).is_empty():
+		_stage_replay("%dF 妖怪反击" % (f+1), "存活妖怪依次反击。")
+	for unit in _defenders(f):
+		if unit.alive and not unit.has_skill(&"first_strike"):
+			_act_defender(unit, f)
+
+func _resolve_floor_effects(f: int) -> void:
+	for hero in get_enemies(f):
+		var stacks := int(hero.statuses.get("poison", 0))
+		if stacks > 0:
+			var owner := manager.get_monster(int(hero.statuses.get("poison_owner", -1)))
+			var old_hp := hero.current_hp
+			_raw_damage(owner, hero, stacks, f, true)
+			hero.statuses["poison"] = maxi(0, stacks-1)
+			_note("%dF %s受到%d毒素伤害。" % [f+1, hero.data.display_name, stacks])
+			_record_replay("%dF %s毒发。" % [f+1,hero.data.display_name],"poison",null,hero,old_hp-hero.current_hp)
+	if f < KING_FLOOR and not is_floor_sealed(f):
+		for unit in _defenders(f):
+			var revived := skills.on_round_end(unit, manager, remains[f])
+			if revived != null:
+				remains[f] -= 2
+				_note("%dF 白骨精复生%s。" % [f+1, revived.data.display_name])
+				_record_replay("%dF 白骨精复生%s。" % [f+1,revived.data.display_name],"skill",unit,revived)
+
+## 首领连战只作用于所在楼层，每次交锋均触发技能，其他楼层仍只交锋一次。
+func _boss_floor_clash(f: int) -> void:
+	var boss := get_boss()
+	# 疾袭巡天可能在相邻层提前杀掉首领；此时该层保持一次常规交锋。
+	if boss == null or boss.floor_index != f:
+		_first_strike_on_floor(f)
+		_exchange_floor(f)
+		_resolve_floor_effects(f)
+		return
+	_note("%dF 镇塔仙人开启破阵连战。" % (f+1))
+	if _defenders(f).is_empty():
+		_stage_replay("%dF 破阵" % (f+1), "本层无人驻守，仙人即将封印。")
+		_resolve_floor_effects(f)
+		return
+	for cycle in range(1, MAX_DUEL_CYCLES+1):
+		_stage_replay("%dF 仙人决战 · %d" % [f+1,cycle], "连战期间只结算本层，护体、治疗、疾袭、反击与效果依次触发。")
+		# 第一次交锋已经在全塔阶段触发回合开始技能。
+		if cycle > 1:
+			_start_floor_skills(f)
+		_first_strike_on_floor(f,true)
+		_exchange_floor(f,false)
+		_resolve_floor_effects(f)
+		if not boss.alive:
+			_note("镇塔仙人被击败，连战结束。")
+			_stage_replay("仙人败退", "首领已被击败；残余勇者仍须清除。")
+			return
+		if _defenders(f).is_empty():
+			_stage_replay("%dF 防线告破" % (f+1), "镇塔仙人将封印该层并向上推进。")
+			return
+	_stage_replay("%dF 连战暂歇" % (f+1), "达到%s次交锋保护上限，双方便在这里留到下一回合。" % MAX_DUEL_CYCLES)
+	_note("%dF 连战达到保护上限；首领未突破，不封印。" % (f+1))
+
 ## 真实战斗和预演共用同一条结算路径；不负责新回合生成或奖励抽取。
 func _resolve_current_round() -> void:
 	turn.set_phase(TurnManager.Phase.COMBAT)
+	var boss := get_boss()
+	var boss_floor := boss.floor_index if boss != null and boss.floor_index < KING_FLOOR else -1
 	_stage_replay("护体与治疗", "回合开始技能触发。")
 	for f in range(KING_FLOOR):
-		for unit in _defenders(f):
-			skills.on_round_start(unit, _defenders(f))
-			if unit.has_skill(&"armor_up") or unit.has_skill(&"spring"):
-				_record_replay("%dF %s发动回合技能。" % [f+1, unit.data.display_name], "skill", unit)
-	# 全塔疾袭先手：每个拥有该技能的妖怪至多进行一次行动。
-	_stage_replay("疾袭", "拥有疾袭的妖怪先行动。")
-	for f in range(FLOOR_COUNT):
-		for unit in _defenders(f):
-			if unit.alive and unit.has_skill(&"first_strike"):
-				_act_defender(unit,f)
-	# 常规勇者先攻、存活妖怪反击；每层均按队列前至后。
-	for f in range(FLOOR_COUNT):
-		if not get_enemies(f).is_empty() and not _defenders(f).is_empty():
-			_stage_replay("%dF 勇者先攻" % (f+1), "勇者向前排发动攻击。")
-		for hero in get_enemies(f):
-			if hero.alive:
-				_act_hero(hero, f)
-		if not king.alive:
-			_finish("lost")
-			return
-		if not get_enemies(f).is_empty() and not _defenders(f).is_empty():
-			_stage_replay("%dF 妖怪反击" % (f+1), "存活妖怪依次反击。")
-		for unit in _defenders(f):
-			if unit.alive and not unit.has_skill(&"first_strike"):
-				_act_defender(unit, f)
+		_start_floor_skills(f)
+	_stage_replay("疾袭", "普通楼层的疾袭妖怪先行动。")
+	for f in range(KING_FLOOR):
+		if f != boss_floor:
+			_first_strike_on_floor(f)
+	for f in range(KING_FLOOR):
+		if f == boss_floor:
+			turn.set_phase(TurnManager.Phase.BOSS_DUEL)
+			_boss_floor_clash(f)
+			turn.set_phase(TurnManager.Phase.COMBAT)
+		else:
+			_exchange_floor(f)
 	turn.set_phase(TurnManager.Phase.EFFECT_RESOLUTION)
-	_stage_replay("效果结算", "处理毒素伤害与聚骨重生。")
+	_stage_replay("效果结算", "处理普通楼层毒素伤害与聚骨重生。")
 	for f in range(FLOOR_COUNT):
-		for hero in get_enemies(f):
-			var stacks := int(hero.statuses.get("poison", 0))
-			if stacks > 0:
-				var owner := manager.get_monster(int(hero.statuses.get("poison_owner", -1)))
-				var old_hp := hero.current_hp
-				_raw_damage(owner, hero, stacks, f, true)
-				hero.statuses["poison"] = maxi(0, stacks-1)
-				_note("%dF %s受到%d毒素伤害。" % [f+1, hero.data.display_name, stacks])
-				_record_replay("%dF %s毒发。" % [f+1,hero.data.display_name],"poison",null,hero,old_hp-hero.current_hp)
-		if f < KING_FLOOR:
-			for unit in _defenders(f):
-				var revived := skills.on_round_end(unit, manager, remains[f])
-				if revived != null:
-					remains[f] -= 2
-					_note("%dF 白骨精复生%s。" % [f+1, revived.data.display_name])
-					_record_replay("%dF 白骨精复生%s。" % [f+1,revived.data.display_name],"skill",unit,revived)
+		if f != boss_floor:
+			_resolve_floor_effects(f)
 	turn.set_phase(TurnManager.Phase.ENEMY_ADVANCE)
-	_stage_replay("勇者推进", "未被束缚的存活勇者向上一层推进。")
-	var arrivals := _advance_enemies()
+	_stage_replay("勇者推进", "存活勇者逐层上行；仙人只能在击空守军后突破。")
+	var before_seals := manager.sealed_floors.duplicate()
+	_advance_enemies()
 	_record_replay("楼层推进完毕。","advance")
-	# 仅新进入4F的勇者发动迎击；旧敌人本回合不重复行动。
-	_king_gate_clash(arrivals)
+	for f in range(KING_FLOOR):
+		if not before_seals[f] and is_floor_sealed(f):
+			_stage_replay("%dF 镇塔封印" % (f+1), "该层永久失去布防能力，残余勇者仍可通过。")
+	turn.set_phase(TurnManager.Phase.CORE_DUEL)
+	_king_gate_clash()
 	if not king.alive:
 		_finish("lost")
 		return
@@ -310,6 +383,7 @@ func preview_round() -> Dictionary:
 		return {}
 	var simulation = get_script().new()
 	simulation.manager.capacity = manager.capacity
+	simulation.manager.sealed_floors.assign(manager.sealed_floors)
 	simulation.manager.next_id = manager.next_id
 	simulation.manager.factory.database = manager.factory.database
 	simulation.turn.round_number = turn.round_number
@@ -344,7 +418,7 @@ func preview_round() -> Dictionary:
 	for unit in manager.monsters.values():
 		if not unit.alive and tracked[unit.instance_id].alive:
 			revived.append(unit.instance_id)
-	return {"units":results,"king_hp":simulation.king.current_hp,"outcome":simulation.outcome,"kills":simulation.kills-kills,"revived":revived}
+	return {"units":results,"king_hp":simulation.king.current_hp,"outcome":simulation.outcome,"kills":simulation.kills-kills,"revived":revived,"sealed_floors":simulation.manager.sealed_floors.duplicate()}
 
 func _act_defender(unit: MonsterInstance, f: int) -> void:
 	var targets := get_enemies(f)
@@ -353,7 +427,7 @@ func _act_defender(unit: MonsterInstance, f: int) -> void:
 	# 巡天只在本层无敌时支援相邻楼层；不改变驻守位置。
 	if targets.is_empty() and unit.has_skill(&"patrol"):
 		for neighbor in [f+1, f-1]:
-			if neighbor >= 0 and neighbor < FLOOR_COUNT and not get_enemies(neighbor).is_empty():
+			if neighbor >= 0 and neighbor < FLOOR_COUNT and not is_floor_sealed(neighbor) and not get_enemies(neighbor).is_empty():
 				target_floor = neighbor
 				targets = get_enemies(neighbor)
 				attacks = 1
@@ -444,12 +518,20 @@ func _advance_enemies() -> Array[MonsterInstance]:
 		var survivors := get_enemies(f)
 		enemies[f] = []
 		for hero in survivors:
+			var is_boss := hero.data.monster_id == &"boss"
 			if f == KING_FLOOR:
 				enemies[f].append(hero)
-			elif hero.statuses.get("rooted", false):
+			elif is_boss and not _defenders(f).is_empty():
+				# 连战保护上限后仍有守军时，首领不得绕过。
+				enemies[f].append(hero)
+			elif not is_boss and hero.statuses.get("rooted", false):
 				hero.statuses["rooted"] = false
 				enemies[f].append(hero)
 			else:
+				if is_boss:
+					hero.statuses["rooted"] = false
+					if manager.seal_floor(f):
+						_note("%dF 被镇塔仙人封印，本局禁止再次布防。" % (f+1))
 				hero.floor_index = f+1
 				enemies[f+1].append(hero)
 				if f+1 == KING_FLOOR:
@@ -457,22 +539,30 @@ func _advance_enemies() -> Array[MonsterInstance]:
 					arrivals.append(hero)
 	return arrivals
 
-func _king_gate_clash(arrivals: Array[MonsterInstance]) -> void:
-	if arrivals.is_empty() or not king.alive:
+## 妖王殿为独立终局：所有在4F的勇者同一批连续攻击，然后妖王震波扫击所有存活者。
+## 比照旧迎击规则，丹修等在妖王殿也直接攻击，不施放普通楼层的支援技能。
+func _king_gate_clash() -> void:
+	if get_enemies(KING_FLOOR).is_empty() or not king.alive:
 		return
-	_note("妖王殿迎敌：%d名新闯入者立即交锋。" % arrivals.size())
-	_stage_replay("妖王迎敌", "新闯入者立即挑战妖王，妖王震波反击。")
-	for hero in arrivals:
+	_note("妖王殿开启连续迎击！")
+	for cycle in range(1, MAX_DUEL_CYCLES+1):
+		_stage_replay("妖王迎敌 · %d" % cycle, "勇者轮番攻击，妖王存活则发动全体震波。")
+		for hero in get_enemies(KING_FLOOR):
+			if not king.alive:
+				break
+			if hero.alive:
+				_direct_attack(hero,king,hero.attack,KING_FLOOR)
 		if not king.alive:
 			return
-		if hero.alive:
-			_direct_attack(hero,king,hero.attack,KING_FLOOR)
-	if king.alive:
-		# 原创迎敌震波：只打击本次新到达的勇者，不重复攻击旧敌。
-		for hero in arrivals:
+		for hero in get_enemies(KING_FLOOR):
 			if hero.alive:
 				_direct_attack(king,hero,roundi(king.attack*1.15),KING_FLOOR)
-	# 存活者在4F等到下回合，再参与常规交锋。
+		if get_enemies(KING_FLOOR).is_empty():
+			_note("妖王击退本次闯入者。")
+			_stage_replay("妖王守关成功", "殿内勇者全部被击败。")
+			return
+	_stage_replay("妖王殿暂歇", "达到连战保护上限，幸存勇者留至下一回合。")
+	_note("妖王殿达到连战保护上限。")
 
 func enemy_count() -> int:
 	var count := 0
