@@ -1,0 +1,35 @@
+class_name MonsterInstance
+extends RefCounted
+## 个体状态和模板分离；同一模板的个体互不影响。
+var instance_id: int
+var data: MonsterData
+var current_hp: int
+var attack_bonus: int = 0
+var armor: int = 0
+var floor_index: int = -1
+var slot_index: int = -1
+var is_hero: bool = false
+var statuses: Dictionary = {}
+var death_processed: bool = false
+var revival_used: bool = false
+var rebirth_cast: bool = false
+var armor_initialized: bool = false
+var kills: int = 0
+var last_attacker_id: int = -1
+var last_attacker_role: StringName = &""
+var alive: bool:
+	get:
+		return current_hp > 0
+var attack: int:
+	get:
+		return maxi(0, data.attack + attack_bonus)
+
+func has_skill(skill_id: StringName) -> bool:
+	return skill_id in data.skills
+
+func heal(amount: int) -> int:
+	if not alive:
+		return 0
+	var old := current_hp
+	current_hp = mini(data.max_hp, current_hp + maxi(0, amount))
+	return current_hp - old

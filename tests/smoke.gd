@@ -1,149 +1,224 @@
 extends SceneTree
-## Run: godot --headless --path . --script res://tests/smoke.gd
+## godot --headless --path . --script res://tests/smoke.gd
 const Battle = preload("res://scripts/battle.gd")
-var failures = 0
+const Data = preload("res://scripts/game_data.gd")
+var failures := 0
+var checks := 0
 
 func _initialize() -> void:
-	_test_deployment()
-	_test_transfer()
-	_test_king_floor()
+	_test_templates()
+	_test_roster()
+	_test_rounds()
 	_test_skills()
-	_test_wave()
-	_test_defeat()
-	print("Smoke checks complete. Failures: ", failures)
-	quit(1 if failures > 0 else 0)
+	_test_outcomes()
+	print("Smoke checks complete. Total: %d Failures: %d" % [checks, failures])
+	quit(1 if failures>0 else 0)
 
-func check(condition: bool, label: String) -> void:
+func check(condition: bool, description: String) -> void:
+	checks += 1
 	if condition:
-		print("PASS: ", label)
+		print("PASS: ",description)
 	else:
-		push_error("FAIL: " + label)
+		push_error("FAIL: "+description)
 		failures += 1
 
-func _test_deployment() -> void:
-	var b = Battle.new()
-	b.reset(17)
-	check(b.floors.size() == 4 and b.waiting.size() == 5,"initial four floors and five demons")
-	for i in range(4):
-		check(b.deploy(0,0),"deploy within capacity")
-	check(not b.deploy(0,0) and b.waiting.size() == 1,"reject full floor without consuming demon")
-	check(not b.deploy(0,4),"reject invalid floor")
-	check(not b.deploy(0,3) and b.waiting.size() == 1,"4F is reserved for king; demon not consumed")
-	check(b.deploy(0,2),"3F accepts demons")
-	var qi = b.qi
-	check(b.generate() and b.qi == qi-b.spawn_cost,"generate consumes energy")
-	check(b.recycle(0),"recycle restores energy")
+func fresh(seed_value: int = 42) -> RefCounted:
+	var battle = Battle.new()
+	battle.reset(seed_value)
+	return battle
 
-func _test_transfer() -> void:
-	var b = Battle.new()
-	b.reset(23)
-	b.start_wave()
-	b.schedule.clear()
-	b.auto_spawn = false
-	b._spawn_hero(1)
-	var hero = b.floors[0].heroes[0]
-	hero.x = 0.06
-	hero.hp = 160.0
-	hero.poison = 2.0
-	hero.poison_time = 8.0
-	hero.curse = 0.15
-	b.step(0.1)
-	check(b.floors[0].heroes.is_empty() and b.floors[1].heroes.size() == 1,"hero moves from 1F to 2F")
-	check(hero.hp < 160.0 and hero.hp > 150.0 and hero.poison_time > 0.0 and is_equal_approx(hero.curse,0.15),"health, poison and curse preserved")
-	check(hero.entry > 0.0,"new floor entry delay")
+func clear_setup(b) -> void:
+	b.manager.monsters.clear()
+	for f in range(4):
+		b.enemies[f].clear()
+		b.remains[f] = 0
 
-func _test_king_floor() -> void:
-	var b = Battle.new()
-	b.reset(29)
-	b.start_wave()
-	b.schedule.clear()
-	b.auto_spawn = false
-	b._spawn_hero(0)
-	var hero = b.floors[0].heroes[0]
-	for f in range(3):
-		hero.x = 0.04
-		hero.entry = 0.0
-		b.step(Battle.STEP)
-		check(b.floors[f].heroes.is_empty() and b.floors[f+1].heroes.has(hero), "hero advances to %dF" % (f+2))
-	check(b.floors[3].allies.is_empty(), "4F has no deployable allies")
-	hero.entry = 0.0
-	hero.x = 0.15
-	hero.cd = 0.0
-	var initial_king_hp = b.king.hp
-	var initial_hero_hp = hero.hp
-	b.step(Battle.STEP)
-	check(b.king.hp < initial_king_hp, "hero attacks king on 4F")
-	check(hero.hp < initial_hero_hp, "king fights back")
-	check(b.floors.size() == 4 and b.floors[3].heroes.has(hero), "no fifth floor")
-	
+func demon(b, id: StringName, f: int) -> MonsterInstance:
+	var u: MonsterInstance = b.manager.generate(id)
+	if u == null or not b.deploy(u.instance_id,f):
+		push_error("Test setup failed for "+String(id))
+		failures += 1
+	return u
+
+func hero(b, kind: int, f: int) -> MonsterInstance:
+	var h: MonsterInstance = b.spawn_hero(kind)
+	if f!=0:
+		b.enemies[0].erase(h)
+		b.enemies[f].append(h)
+		h.floor_index = f
+	return h
+
+func _test_templates() -> void:
+	var database: MonsterDatabase = Data.CATALOG
+	check(database.entries.size()==6,"six explicit resource templates")
+	var ids: Dictionary = {}
+	for template in database.entries:
+		ids[template.monster_id] = true
+		check(template.max_hp>0 and template.attack>0 and not template.skills.is_empty(),"valid template: "+template.display_name)
+	check(ids.size()==6,"all template IDs unique")
+	var b = fresh()
+	var a: MonsterInstance = b.manager.factory.create(database.find(&"black_bear"),900)
+	var c: MonsterInstance = b.manager.factory.create(database.find(&"black_bear"),901)
+	check(a.current_hp==80 and c.current_hp==80 and a.attack==8 and c.attack==8,"fixed stats, no individual variance")
+	a.current_hp=3
+	a.attack_bonus=50
+	check(c.current_hp==80 and c.attack==8 and a.data.max_hp==80,"runtime state independent of shared template")
+	var names: Array[String] = []
+	var other: Array[String] = []
+	var b2 = fresh(42)
+	for i in range(20):
+		names.append(String(b.manager.factory.random_template().monster_id))
+		other.append(String(b2.manager.factory.random_template().monster_id))
+	check(names==other,"seeded template selection deterministic")
+	check(not ("rarity" in a) and not ("rarity" in a.data),"no quality fields in runtime or template")
+
+func _test_roster() -> void:
+	var b = fresh()
+	check(b.can_act and b.round_number==1 and b.waiting.size()==5 and b.enemy_count()==1,"round 1 has initial roster plus free generation and enemy")
+	var first: MonsterInstance = b.waiting[0]
+	var second: MonsterInstance = b.waiting[1]
+	var third: MonsterInstance = b.waiting[2]
+	check(not b.deploy(first.instance_id,3) and not b.deploy(first.instance_id,-1) and first.floor_index==-1,"forbid invalid and king floors")
+	check(b.deploy(first.instance_id,0) and b.deploy(second.instance_id,0),"first floor accepts two 2-capacity units")
+	check(b.manager.used_capacity(0)==4,"capacity is weighted, not number of units")
+	check(not b.deploy(third.instance_id,0) and third.floor_index==-1,"full floor rejected atomically")
+	check(b.deploy(third.instance_id,1),"deploy to second floor")
+	check(not b.deploy(third.instance_id,0) and third.floor_index==1,"cannot move to full floor")
+	check(b.deploy(second.instance_id,2) and b.manager.used_capacity(0)==2,"move retains instance and frees capacity")
+	check(b.recall(second.instance_id) and second.floor_index==-1,"recall to waiting")
+	var qi_before: int = b.qi
+	check(b.generate() and b.qi==qi_before-b.spawn_cost,"paid generation consumes exact cost")
+	var new_unit: MonsterInstance = b.waiting.back()
+	check(b.recycle(new_unit.instance_id) and b.manager.get_monster(new_unit.instance_id)==null,"recycle removes candidate")
+	check(not b.recycle(first.instance_id),"cannot recycle deployed unit")
+	b.qi=100
+	while b.waiting.size()<Battle.MAX_WAITING:
+		b.generate()
+	qi_before=b.qi
+	check(not b.generate() and b.qi==qi_before,"full waiting pool does not consume energy")
+	check(not b.recall(first.instance_id) and first.floor_index==0,"full waiting pool rejects recall")
+	b.turn.set_phase(TurnManager.Phase.COMBAT)
+	check(not b.generate() and not b.deploy(first.instance_id,2) and not b.recall(first.instance_id),"combat phase blocks player mutations")
+
+func _test_rounds() -> void:
+	var b = fresh()
+	clear_setup(b)
+	var target:=hero(b,1,0)
+	target.current_hp=60
+	var round_events: Array[int] = []
+	b.turn.phase_changed.connect(func(phase): round_events.append(phase))
+	var old_count: int=b.waiting.size()
+	check(b.resolve_round() and b.round_number==2,"one explicit resolve advances exactly one round")
+	check(target.floor_index==1 and b.get_enemies(1).has(target),"survivor moves only one floor")
+	check(b.waiting.size()==old_count+1,"next round auto-generates one candidate")
+	check(TurnManager.Phase.COMBAT in round_events and TurnManager.Phase.EFFECT_RESOLUTION in round_events and TurnManager.Phase.ENEMY_ADVANCE in round_events,"combat/effects/advance phase events")
+	b.resolve_round()
+	check(target.floor_index==2,"second resolve moves one more floor")
+	b.resolve_round()
+	check(target.floor_index==3 and b.turn.phase==TurnManager.Phase.REWARD,"third round arrives 4F and opens reward")
+	check(not b.resolve_round() and b.round_number==3,"cannot skip reward with round button")
+	check(b.choose_upgrade(0) and b.round_number==4,"reward advances to next round once")
+	var old_king_hp: int=b.king.current_hp
+	var old_target_hp:=target.current_hp
+	b.resolve_round()
+	check(target.floor_index==3 and b.king.current_hp<old_king_hp and target.current_hp<old_target_hp,"4F exchanges attacks without leaving tower")
+	check(b.enemies.size()==4 and b.manager.get_floor_monsters(3).is_empty(),"no fifth floor or minions in king floor")
+	b=fresh()
+	clear_setup(b)
+	b.qi=100
+	while b.waiting.size()<Battle.MAX_WAITING:
+		b.generate()
+	b.qi=100
+	b.resolve_round()
+	check(b.waiting.size()==Battle.MAX_WAITING,"free generation respects waiting cap")
+	check(b.qi==100,"round energy capped at maximum")
+
 func _test_skills() -> void:
-	var b = Battle.new()
-	b.reset(34)
-	b.waiting.clear()
-	var dead = b.make_demon(0,0)
-	dead.skills = ["自爆","分裂"]
-	var ghost = b.make_demon(4,1)
-	ghost.skills = ["聚魂"]
-	b.waiting = [dead,ghost]
-	b.deploy(0,1)
-	b.deploy(0,2)
-	b._spawn_hero(0)
-	var moved_hero = b.floors[0].heroes.pop_front()
-	b.floors[1].heroes.append(moved_hero)
-	var hero = b.floors[1].heroes[0]
-	var initial_hp = hero.hp
-	var initial_attack = ghost.atk
-	dead.hp = 0.0
-	b._resolve_deaths(1)
-	check(b.floors[1].allies.size() == 2,"split on death")
-	check("分裂" not in b.floors[1].allies[0].skills,"split cannot recurse")
-	check(hero.hp < initial_hp,"death explosion deals damage")
-	check(is_equal_approx(ghost.atk,initial_attack+3.0),"cross-floor soul gain +3 on 3F")
-	var revived = b.make_demon(0,1)
-	revived.skills = ["不灭"]
-	b.waiting.append(revived)
-	b.deploy(0,2)
-	revived.hp = 0.0
-	b._resolve_deaths(2)
-	check(revived.hp > 0.0 and revived.revived,"first revival")
-	var blocked = b.make_demon(0,1)
-	blocked.skills = ["不灭"]
-	b.waiting.append(blocked)
-	b.deploy(0,2)
-	blocked.hp = 0.0
-	blocked.killer = {"role":"佛修"}
-	b._resolve_deaths(2)
-	check(not b.floors[2].allies.has(blocked),"monk blocks revival")
+	var b = fresh()
+	clear_setup(b)
+	var bear:=demon(b,&"black_bear",0)
+	check(bear.armor==10,"bear first deploy armor")
+	check(b.recall(bear.instance_id) and b.deploy(bear.instance_id,1) and bear.armor==10,"moving does not re-trigger deploy armor")
+	bear.armor=0
+	var carp:=demon(b,&"carp",1)
+	var h:=hero(b,0,1)
+	# Direct attack to rear should share damage with bear.
+	var old_hp:=bear.current_hp
+	b._direct_attack(h,carp,10,1)
+	check(bear.current_hp==old_hp-5 and carp.current_hp==25,"bear splits targeted damage with ally")
+	b.skills.on_round_start(carp,b.manager.get_floor_monsters(1))
+	check(carp.current_hp==30 and carp.armor==3,"carp heals and converts overheal into shield")
+	b.skills.on_round_start(bear,b.manager.get_floor_monsters(1))
+	check(bear.armor==5,"bear replenishes per-round armor")
 
-func _test_wave() -> void:
-	var b = Battle.new()
-	b.reset(45)
-	b.waiting.clear()
-	for i in range(4):
-		var u = b.make_demon(4,4)
-		u.atk = 10000.0
-		u.range = 1.0
-		b.waiting.append(u)
-		b.deploy(0,0)
-	b.start_wave()
-	for i in range(500):
-		b.step(Battle.STEP)
-		if b.state != "battle":
-			break
-	check(b.state == "reward" and b.wave_kills == b.wave_total and b.upgrades.size() == 3,"wave clears and offers three choices")
-	check(b.choose_upgrade(0) and b.wave == 2 and b.state == "ready","upgrade advances wave")
-	b.wave = Battle.MAX_WAVES
-	b.start_wave()
-	for i in range(1000):
-		b.step(Battle.STEP)
-		if b.state != "battle":
-			break
-	check(b.state == "won","final wave victory")
+	b=fresh()
+	clear_setup(b)
+	var tiger:=demon(b,&"tiger",0)
+	var weak:=hero(b,0,0)
+	weak.current_hp=1
+	b._act_defender(tiger,0)
+	check(not weak.alive and tiger.attack==18 and tiger.kills==1,"tiger gains attack on actual kill")
+	b._raw_damage(tiger,weak,99,0)
+	check(tiger.attack==18 and b.kills==1,"death cannot be counted twice")
 
-func _test_defeat() -> void:
-	var b = Battle.new()
-	b.reset(56)
-	b.start_wave()
-	b.king.hp = 0.0
-	b.step(Battle.STEP)
-	check(b.state == "lost","king death loses run")
+	b=fresh()
+	clear_setup(b)
+	var spider:=demon(b,&"spider",1)
+	var victim:=hero(b,1,1)
+	b._act_defender(spider,1)
+	check(int(victim.statuses.get("poison",0))==3 and victim.statuses.get("rooted",false),"2F spider stronger poison and first root")
+	b._advance_enemies()
+	check(victim.floor_index==1 and not victim.statuses.get("rooted",false),"first root prevents exactly one movement")
+	b._act_defender(spider,1)
+	b._advance_enemies()
+	check(victim.floor_index==2 and int(victim.statuses.get("poison",0))==6,"root cannot repeat; poison persists across floors")
+	var previous_hp:=victim.current_hp
+	b.resolve_round()
+	check(victim.current_hp==previous_hp-6 and int(victim.statuses.get("poison",0))==5,"end round poison damages and decays one stack")
+
+	b=fresh()
+	clear_setup(b)
+	var bone:=demon(b,&"skeleton",2)
+	var dead:=demon(b,&"spider",2)
+	var dead2:=demon(b,&"carp",2)
+	var attacker:=hero(b,0,2)
+	b._raw_damage(attacker,dead,100,2)
+	b._raw_damage(attacker,dead2,100,2)
+	check(b.remains[2]==2 and not dead.alive,"death produces remains")
+	var revived: MonsterInstance = b.skills.on_round_end(bone,b.manager,b.remains[2])
+	check(revived==dead and dead.alive and dead.current_hp==11 and bone.rebirth_cast,"3F enhanced revival restores same instance")
+	check(b.skills.on_round_end(bone,b.manager,2)==null,"reviver cannot cast twice")
+	b._raw_damage(attacker,dead,100,2)
+	check(b.remains[2]==2 and not b.manager.revive(dead,0.45),"revived unit cannot create repeat remains or revive twice")
+	var blocked:=demon(b,&"spider",1)
+	var necro:=demon(b,&"skeleton",1)
+	var monk:=hero(b,3,1)
+	b._raw_damage(monk,blocked,100,1)
+	check(b.skills.on_round_end(necro,b.manager,2)==null,"monk prevents revival")
+
+	b=fresh()
+	clear_setup(b)
+	var eagle:=demon(b,&"golden_eagle",0)
+	var front:=hero(b,0,0)
+	var rear:=hero(b,1,0)
+	b._act_defender(eagle,0)
+	check(front.current_hp==front.data.max_hp and rear.current_hp==42,"eagle attacks rear twice")
+	b.enemies[0].clear()
+	var neighbor:=hero(b,0,1)
+	b._act_defender(eagle,0)
+	check(neighbor.current_hp==20 and eagle.floor_index==0,"eagle supports adjacent floor once without moving")
+
+func _test_outcomes() -> void:
+	var b = fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	var strong:=demon(b,&"tiger",0)
+	strong.attack_bonus=1000
+	hero(b,5,0)
+	check(b.resolve_round() and b.outcome=="won" and b.enemy_count()==0,"win only after final batch and no enemy")
+	check(not b.resolve_round() and not b.generate(),"finished state rejects actions")
+	b=fresh()
+	clear_setup(b)
+	b.king.current_hp=1
+	hero(b,1,3)
+	check(b.resolve_round() and b.outcome=="lost","king death ends run")

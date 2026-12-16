@@ -1,0 +1,134 @@
+class_name MonsterManager
+extends RefCounted
+## 唯一的妖怪位置和生命状态来源，候补/楼层列表均为派生视图。
+signal roster_changed
+signal monster_deployed(id: int, floor_index: int)
+
+const MAX_WAITING = 6
+const DEPLOYABLE_FLOORS = 3
+var monsters: Dictionary[int, MonsterInstance] = {}
+var capacity: int = 4
+var next_id: int = 1
+var factory := MonsterFactory.new()
+
+func allocate_id() -> int:
+	var result := next_id
+	next_id += 1
+	return result
+
+func reset(database: MonsterDatabase, seed_value: int) -> void:
+	monsters.clear()
+	capacity = 4
+	next_id = 1
+	factory.database = database
+	if seed_value < 0:
+		factory.rng.randomize()
+	else:
+		factory.rng.seed = seed_value
+	roster_changed.emit()
+
+func get_monster(id: int) -> MonsterInstance:
+	return monsters.get(id)
+
+func get_waiting_monsters() -> Array[MonsterInstance]:
+	var result: Array[MonsterInstance] = []
+	for unit in monsters.values():
+		if unit.alive and unit.floor_index == -1:
+			result.append(unit)
+	return result
+
+func get_floor_monsters(floor_index: int) -> Array[MonsterInstance]:
+	var result: Array[MonsterInstance] = []
+	for unit in monsters.values():
+		if unit.alive and unit.floor_index == floor_index:
+			result.append(unit)
+	result.sort_custom(func(a: MonsterInstance, b: MonsterInstance): return a.slot_index < b.slot_index)
+	return result
+
+func generate(monster_id: StringName = &"") -> MonsterInstance:
+	if get_waiting_monsters().size() >= MAX_WAITING:
+		return null
+	var data := factory.random_template() if monster_id == &"" else factory.database.find(monster_id)
+	if data == null:
+		return null
+	var unit := factory.create(data, allocate_id())
+	monsters[unit.instance_id] = unit
+	roster_changed.emit()
+	return unit
+
+func used_capacity(floor_index: int) -> int:
+	var used := 0
+	for unit in get_floor_monsters(floor_index):
+		used += unit.data.capacity_cost
+	return used
+
+func _free_slot(floor_index: int) -> int:
+	var slots: Array[int] = []
+	for unit in get_floor_monsters(floor_index):
+		slots.append(unit.slot_index)
+	for slot in range(capacity):
+		if slot not in slots:
+			return slot
+	return -1
+
+func deploy_monster(id: int, floor_index: int) -> bool:
+	var unit := get_monster(id)
+	if unit == null or not unit.alive or unit.floor_index != -1:
+		return false
+	return _place(unit, floor_index)
+
+func move_monster(id: int, floor_index: int) -> bool:
+	var unit := get_monster(id)
+	if unit == null or not unit.alive or unit.floor_index < 0 or floor_index == unit.floor_index:
+		return false
+	return _place(unit, floor_index)
+
+func _place(unit: MonsterInstance, floor_index: int) -> bool:
+	if floor_index < 0 or floor_index >= DEPLOYABLE_FLOORS:
+		return false
+	if used_capacity(floor_index) + unit.data.capacity_cost > capacity:
+		return false
+	var slot := _free_slot(floor_index)
+	if slot < 0:
+		return false
+	unit.floor_index = floor_index
+	unit.slot_index = slot
+	monster_deployed.emit(unit.instance_id, floor_index)
+	roster_changed.emit()
+	return true
+
+func recall_monster(id: int) -> bool:
+	var unit := get_monster(id)
+	if unit == null or not unit.alive or unit.floor_index < 0 or get_waiting_monsters().size() >= MAX_WAITING:
+		return false
+	unit.floor_index = -1
+	unit.slot_index = -1
+	roster_changed.emit()
+	return true
+
+func recycle_monster(id: int) -> bool:
+	var unit := get_monster(id)
+	if unit == null or not unit.alive or unit.floor_index != -1:
+		return false
+	monsters.erase(id)
+	roster_changed.emit()
+	return true
+
+func revive(unit: MonsterInstance, ratio: float) -> bool:
+	if not monsters.has(unit.instance_id) or unit.alive or not unit.death_processed or unit.revival_used:
+		return false
+	if unit.floor_index < 0 or unit.floor_index >= DEPLOYABLE_FLOORS:
+		return false
+	if used_capacity(unit.floor_index) + unit.data.capacity_cost > capacity:
+		return false
+	var slot := _free_slot(unit.floor_index)
+	if slot < 0:
+		return false
+	unit.slot_index = slot
+	unit.current_hp = maxi(1, roundi(unit.data.max_hp * ratio))
+	unit.armor = 0
+	unit.statuses.clear()
+	unit.death_processed = false
+	unit.revival_used = true
+	roster_changed.emit()
+	return true

@@ -1,532 +1,357 @@
 extends RefCounted
-## 独立战斗模型：固定步长，不依赖 UI 或场景节点。
+## 独立离散回合模型：UI 不参与随机、伤害或敌人推进。
 const Data = preload("res://scripts/game_data.gd")
 const FLOOR_COUNT = Data.FLOOR_COUNT
 const KING_FLOOR = Data.KING_FLOOR
-const MAX_WAVES = 10
-const MAX_WAITING = 6
-const STEP = 0.10
-var rng = RandomNumberGenerator.new()
-var floors: Array = []
-var waiting: Array = []
-var schedule: Array = []
-var logs: Array = []
+const MAX_BATCHES = 10
+const MAX_WAITING = MonsterManager.MAX_WAITING
+const MAX_QI = 100
+const RECYCLE_VALUE = 4
+
+var manager := MonsterManager.new()
+var turn := TurnManager.new()
+var skills := SkillExecutor.new()
+var enemies: Array[Array] = []
+var remains: Array[int] = [0, 0, 0, 0]
+var king: MonsterInstance
+var qi: int = 30
+var regen: int = 8
+var spawn_cost: int = 10
+var spawned: int = 0
+var kills: int = 0
+var entered: int = 0
+var breakthroughs: int = 0
+var logs: Array[String] = []
 var upgrades: Array = []
-var king: Dictionary = {}
-var wave = 1
-var state = "ready" # ready / battle / reward / lost / won
-var qi = 100.0
-var max_qi = 100.0
-var regen = 2.5
-var spawn_interval = 5.0
-var spawn_timer = 5.0
-var spawn_cost = 10.0
-var capacity = 4
-var quality = 0
-var skill_bonus = 0.0
-var power = 1.0
-var elapsed = 0.0
-var kills = 0
-var spawned = 0
-var breakthroughs = 0
-var next_id = 1
-var focus_species = -1
-var auto_spawn = true
-var wave_kills = 0
-var wave_total = 0
-var wave_spawned = 0
+var outcome: String = ""
+var waiting: Array[MonsterInstance]:
+	get:
+		return manager.get_waiting_monsters()
+var round_number: int:
+	get:
+		return turn.round_number
+var can_act: bool:
+	get:
+		return turn.phase == TurnManager.Phase.PLAYER_ACTION and outcome.is_empty()
 
 func reset(seed_value: int = -1) -> void:
-	if seed_value < 0:
-		rng.randomize()
-	else:
-		rng.seed = seed_value
-	floors.clear()
-	waiting.clear()
-	schedule.clear()
+	manager.reset(Data.CATALOG, seed_value)
+	turn.reset()
+	enemies = [[], [], [], []]
+	remains = [0, 0, 0, 0]
+	qi = 30
+	regen = 8
+	spawn_cost = 10
+	spawned = 0
+	kills = 0
+	entered = 0
+	breakthroughs = 0
 	logs.clear()
 	upgrades.clear()
-	wave = 1
-	state = "ready"
-	qi = 100.0
-	regen = 2.5
-	spawn_interval = 5.0
-	spawn_timer = spawn_interval
-	capacity = 4
-	quality = 0
-	skill_bonus = 0.0
-	power = 1.0
-	elapsed = 0.0
-	kills = 0
-	spawned = 0
-	breakthroughs = 0
-	next_id = 1
-	focus_species = -1
-	auto_spawn = true
-	wave_kills = 0
-	wave_total = 0
-	wave_spawned = 0
-	for i in range(FLOOR_COUNT):
-		floors.append({"allies":[], "heroes":[], "peak":0, "hits":[]})
-	king = _base_unit("妖王", "王", "妖王", "核心", 520.0, 14.0, 0.22, 0.0, 1.1, "e6b67c", [], 4, false)
-	king.x = 0.07
-	# 固定三只起始妖怪保证最低策略空间，其余随机。
-	waiting.append(make_demon(1, 0))
-	waiting.append(make_demon(2, 0))
-	waiting.append(make_demon(0, 1))
-	waiting.append(make_demon())
-	waiting.append(make_demon())
-	spawned = waiting.size()
-	_note("妖王苏醒：先部署小妖，再开启第一波入侵。")
-
-func _base_unit(unit_name: String, glyph: String, race: String, role: String, hp: float, atk: float, attack_range: float, move_speed: float, period: float, color: String, skills: Array, rarity: int, is_hero: bool) -> Dictionary:
-	var u = {"id":next_id,"name":unit_name,"glyph":glyph,"race":race,"role":role,"hp":hp,"max_hp":hp,"base_hp":hp,"atk":atk,"range":attack_range,"speed":move_speed,"period":period,"color":color,"skills":skills,"rarity":rarity,"hero":is_hero,"x":0.1,"cd":0.0,"poison":0.0,"poison_time":0.0,"curse":0.0,"silence":0.0,"healblock":0.0,"entry":0.0,"flash":0.0,"revived":false,"temporary":false,"killer":{},"slot":0,"age":0.0,"poison_owner":{}}
-	next_id += 1
-	return u
-
-func roll_rarity() -> int:
-	var weights = [maxf(15.0, 60.0-quality*7.0),25.0,10.0+quality*2.0,4.0+quality*3.0,1.0+quality*2.0]
-	var sum_weights = 0.0
-	for weight in weights:
-		sum_weights += weight
-	var value = rng.randf() * sum_weights
-	for i in range(5):
-		value -= weights[i]
-		if value < 0.0:
-			return i
-	return 4
-
-func make_demon(kind: int = -1, forced_rarity: int = -1) -> Dictionary:
-	if kind < 0:
-		kind = focus_species if focus_species >= 0 and rng.randf() < 0.65 else rng.randi_range(0, Data.SPECIES.size()-1)
-	var sp = Data.SPECIES[kind]
-	var rarity = roll_rarity() if forced_rarity < 0 else forced_rarity
-	var mult = Data.RARITY_MULT[rarity]
-	var abilities: Array = []
-	if rarity > 0 or rng.randf() < 0.30:
-		abilities.append(sp.skill)
-	var extra = 0
-	if rarity >= 2 or rng.randf() < 0.08 + skill_bonus:
-		extra += 1
-	if rarity == 4:
-		extra += 1
-	var pool = Data.SKILLS.duplicate()
-	for skill in abilities:
-		pool.erase(skill)
-	for i in range(extra):
-		if not pool.is_empty() and abilities.size() < 3:
-			var idx = rng.randi_range(0, pool.size()-1)
-			abilities.append(pool.pop_at(idx))
-	var u = _base_unit(sp.name, sp.glyph, sp.race, sp.role, roundf(sp.hp*mult*rng.randf_range(0.90,1.10)), roundf(sp.atk*mult*power*rng.randf_range(0.90,1.10)), sp.range, sp.speed, sp.period, sp.color, abilities, rarity, false)
-	return u
-
-func generate(manual: bool = true) -> bool:
-	if state not in ["ready", "battle"] or waiting.size() >= MAX_WAITING or qi < spawn_cost:
-		return false
-	qi -= spawn_cost
-	var u = make_demon()
-	waiting.append(u)
-	spawned += 1
-	spawn_timer = spawn_interval
-	if manual or u.rarity >= 2:
-		_note("新生：%s · %s %s" % [Data.RARITY_NAMES[u.rarity], u.name, " / ".join(u.skills)])
-	return true
-
-func deploy(index: int, floor_index: int) -> bool:
-	if state not in ["ready", "battle"] or index < 0 or index >= waiting.size() or floor_index < 0 or floor_index >= KING_FLOOR:
-		return false
-	var floor_data = floors[floor_index]
-	if floor_data.allies.size() >= capacity:
-		return false
-	var u = waiting.pop_at(index)
-	u.slot = _free_slot(floor_index)
-	u.x = 0.19 + float(u.slot % 3)*0.045
-	u.entry = 0.8 if state == "battle" else 0.0
-	floor_data.allies.append(u)
-	_note("%s 已部署至 %dF。" % [u.name, floor_index+1])
-	return true
-
-func _free_slot(floor_index: int) -> int:
-	var used: Array = []
-	for u in floors[floor_index].allies:
-		used.append(u.slot)
-	for i in range(capacity):
-		if i not in used:
-			return i
-	return 0
-
-func recycle(index: int) -> bool:
-	if state not in ["ready","battle"] or index < 0 or index >= waiting.size():
-		return false
-	var u = waiting.pop_at(index)
-	var value = 4 + u.rarity*2
-	qi = minf(max_qi, qi+value)
-	_note("炼化 %s，恢复 %d 妖力。" % [u.name,value])
-	return true
-
-func start_wave() -> bool:
-	if state != "ready":
-		return false
-	state = "battle"
-	elapsed = 0.0
-	wave_kills = 0
-	wave_spawned = 0
-	schedule.clear()
-	# 每批 2~4 名勇者，间隔固定；越后期职业越多。
-	var count = 4 + wave
-	for i in range(count):
-		var kind = rng.randi_range(0, mini(4, 1 + int(wave/2.0)))
-		if wave == MAX_WAVES and i == count-1:
-			kind = 5
-		schedule.append({"at":floorf(float(i)/2.0)*3.8, "kind":kind})
-	wave_total = schedule.size()
-	_note("第 %d 波开始：%d 名修士入侵。" % [wave,wave_total])
-	return true
-
-func _spawn_hero(kind: int) -> void:
-	var sp = Data.HEROES[kind]
-	var scale = 1.0 + (wave-1)*0.095
-	var u = _base_unit(sp.name,sp.glyph,"人族",sp.name,roundf(sp.hp*scale),roundf(sp.atk*scale),sp.range,sp.speed,sp.period,sp.color,[],0,true)
-	u.x = 0.94
-	u.slot = u.id % 6
-	floors[0].heroes.append(u)
-	wave_spawned += 1
-
-func step(dt: float) -> void:
-	if state != "battle":
-		return
-	elapsed += dt
-	qi = minf(max_qi, qi+regen*dt)
-	if auto_spawn:
-		spawn_timer = maxf(0.0, spawn_timer-dt)
-		if spawn_timer <= 0.0:
-			generate(false)
-	while not schedule.is_empty() and schedule[0].at <= elapsed:
-		var order = schedule.pop_front()
-		_spawn_hero(order.kind)
-	# 从4F往1F更新，保证刚登塔的勇者不会在同一步再次行动。
-	for f in range(KING_FLOOR,-1,-1):
-		_tick_floor(f,dt)
-		if king.hp <= 0.0:
-			king.hp = 0.0
-			state = "lost"
-			_note("妖王陨落，锁妖塔失守。")
-			return
-	if schedule.is_empty() and enemy_count() == 0:
-		_finish_wave()
-
-func enemy_count() -> int:
-	var n = 0
-	for floor_data in floors:
-		n += floor_data.heroes.size()
-	return n
-
-func _tick_floor(f: int, dt: float) -> void:
-	var fd = floors[f]
-	for h in fd.hits.duplicate():
-		h.life -= dt
-		if h.life <= 0.0:
-			fd.hits.erase(h)
-	for u in fd.allies.duplicate():
-		_tick_unit(u,dt)
-	for h in fd.heroes.duplicate():
-		_tick_unit(h,dt)
-	if f == KING_FLOOR:
-		_tick_unit(king,dt)
-	_resolve_deaths(f)
-	var defenders: Array = fd.allies.duplicate()
-	if f == KING_FLOOR and king.hp > 0.0:
-		defenders.append(king)
-	for u in defenders:
-		if u.hp > 0.0 and u.entry <= 0.0:
-			_act_demon(u, fd.heroes, f, dt)
-	for h in fd.heroes.duplicate():
-		if h.hp > 0.0 and h.entry <= 0.0:
-			_act_hero(h,defenders,f,dt)
-	_resolve_deaths(f)
-	# 勇者突破后保持原生命与诅咒、毒素，转移不回血。
-	for h in fd.heroes.duplicate():
-		if h.hp > 0.0 and h.x <= 0.055 and f < KING_FLOOR and fd.allies.is_empty():
-			fd.heroes.erase(h)
-			h.x = 0.94
-			h.entry = 1.0
-			floors[f+1].heroes.append(h)
-			breakthroughs += 1
-			_note("%s 突破 %dF → %dF。" % [h.name,f+1,f+2])
-	fd.peak = maxi(fd.peak,fd.heroes.size())
-
-func _tick_unit(u: Dictionary, dt: float) -> void:
-	if u.hp <= 0.0:
-		return
-	u.age += dt
-	u.cd = maxf(0.0,u.cd-dt)
-	u.entry = maxf(0.0,u.entry-dt)
-	u.flash = maxf(0.0,u.flash-dt)
-	u.silence = maxf(0.0,u.silence-dt)
-	u.healblock = maxf(0.0,u.healblock-dt)
-	if u.poison_time > 0.0:
-		u.poison_time = maxf(0.0,u.poison_time-dt)
-		u.hp -= u.poison*dt
-		if u.hp <= 0.0:
-			u.killer = u.poison_owner
-	else:
-		u.poison = 0.0
-		u.poison_owner = {}
-
-func _nearest(u: Dictionary, targets: Array, assassin: bool = false) -> Dictionary:
-	var best: Dictionary = {}
-	var distance = 1000.0
-	for t in targets:
-		if t.hp <= 0.0 or t.entry > 0.0:
-			continue
-		var d = absf(t.x-u.x)
-		if assassin and t.role in ["丹修","符修"]:
-			d -= 0.32
-		if d < distance:
-			distance = d
-			best = t
-	return best
-
-func _act_demon(u: Dictionary, heroes: Array, f: int, dt: float) -> void:
-	var t = _nearest(u,heroes,u.role == "刺客")
-	if t.is_empty():
-		if u.role != "核心":
-			u.x = move_toward(u.x,0.20 + float(u.slot%3)*0.05,u.speed*dt)
-		return
-	if absf(t.x-u.x) > u.range:
-		if u.role != "核心":
-			u.x = move_toward(u.x,t.x,u.speed*dt)
-		return
-	if u.cd > 0.0:
-		return
-	u.cd = u.period
-	var dmg = u.atk
-	if f == KING_FLOOR:
-		dmg *= 1.15
-	if t.role == "体修" and "破甲" not in u.skills:
-		dmg *= 0.65
-	_hit(u,t,dmg,f)
-	if "蛊毒" in u.skills and t.hp > 0.0:
-		t.poison = minf(16.0,t.poison+3.0*(1.35 if f == Data.POISON_FLOOR else 1.0))
-		t.poison_time = 12.0
-		t.poison_owner = {"id":u.id,"hero":false,"role":u.role}
-	if "诅咒" in u.skills:
-		t.curse = minf(0.45,t.curse+0.08)
-	if "禁疗" in u.skills:
-		t.healblock = 5.0
-	if "嗜血" in u.skills:
-		u.hp = minf(u.max_hp,u.hp+dmg*0.28)
-	if "魅惑" in u.skills and t.hp > 0.0 and rng.randf() < 0.35:
-		t.silence = maxf(t.silence,1.2)
-		var others = heroes.filter(func(h): return h.id != t.id and h.hp > 0.0)
-		var other = _nearest(t,others)
-		if not other.is_empty():
-			_hit(u,other,t.atk,f)
-
-func _act_hero(u: Dictionary, defenders: Array, f: int, dt: float) -> void:
-	if u.silence > 0.0:
-		return
-	var t = _nearest(u,defenders)
-	if t.is_empty():
-		if f < KING_FLOOR:
-			u.x = move_toward(u.x,0.045,u.speed*dt*1.7)
-		return
-	if absf(t.x-u.x) > u.range:
-		u.x = move_toward(u.x,t.x,u.speed*dt)
-		return
-	if u.cd > 0.0:
-		return
-	u.cd = u.period
-	if u.role == "丹修":
-		var heal_target: Dictionary = {}
-		var ratio = 0.92
-		for h in floors[f].heroes:
-			if h.hp > 0.0 and h.healblock <= 0.0 and absf(h.x-u.x) <= 0.50 and h.hp/h.max_hp < ratio:
-				ratio = h.hp/h.max_hp
-				heal_target = h
-		if not heal_target.is_empty():
-			heal_target.hp = minf(heal_target.max_hp,heal_target.hp+24.0+wave*2.0)
-			heal_target.poison = 0.0
-			heal_target.poison_time = 0.0
-			heal_target.poison_owner = {}
-			heal_target.flash = 0.16
-			return
-	var dmg = u.atk*(1.0-u.curse)
-	# 久战狂暴逐步增加压力，避免无限补兵拖延。
-	dmg *= 1.0 + maxf(0.0,elapsed-50.0)*0.012
-	_hit(u,t,_defense(t,dmg,f),f)
-	if u.role in ["符修","镇塔仙人"]:
-		for other in defenders:
-			if other.id != t.id and other.hp > 0.0 and absf(other.x-t.x) < 0.22:
-				_hit(u,other,_defense(other,dmg*0.58,f),f)
-
-func _defense(t: Dictionary, damage: float, f: int) -> float:
-	var result = damage
-	if f == Data.GUARD_FLOOR and t.role == "守卫":
-		result *= 0.8
-	if "护体" in t.skills:
-		result *= 0.72
-	else:
-		for u in floors[f].allies:
-			if u.hp > 0.0 and u.entry <= 0.0 and "护体" in u.skills and absf(u.x-t.x) < 0.24:
-				result *= 0.83
-				break
-	return result
-
-func _hit(attacker: Dictionary, target: Dictionary, damage: float, f: int) -> void:
-	if target.hp <= 0.0:
-		return
-	target.hp -= damage
-	target.flash = 0.16
-	# 仅记录 ID，不建立对象引用环；击杀归属通过全局查找处理。
-	if target.hp <= 0.0:
-		target.killer = {"id":attacker.id,"hero":attacker.hero,"role":attacker.role}
-	var fd = floors[f]
-	fd.hits.append({"from":attacker.x,"to":target.x,"from_slot":attacker.slot,"to_slot":target.slot,"from_hero":attacker.hero,"to_hero":target.hero,"color":attacker.color,"life":0.18})
-	if fd.hits.size() > 20:
-		fd.hits.pop_front()
-
-func _find_ally(id: int) -> Dictionary:
-	if king.id == id:
-		return king
-	for fd in floors:
-		for u in fd.allies:
-			if u.id == id:
-				return u
-	return {}
-
-func _resolve_deaths(f: int) -> void:
-	var fd = floors[f]
-	# 多轮清算，使死亡自爆和聚魂在同一固定步内生效。
-	for cycle in range(12):
-		var changed = false
-		for u in fd.allies.duplicate():
-			if u.hp > 0.0:
-				continue
-			if "不灭" in u.skills and not u.revived and u.killer.get("role", "") != "佛修":
-				u.revived = true
-				u.hp = u.max_hp*0.50
-				u.killer = {}
-				_note("%dF %s 触发不灭。" % [f+1,u.name])
-				continue
-			fd.allies.erase(u)
-			changed = true
-			if not u.temporary:
-				qi = minf(max_qi,qi+2.0)
-			for layer in [f,f+1]:
-				if layer >= KING_FLOOR:
-					continue
-				for ally in floors[layer].allies:
-					if ally.hp > 0.0 and "聚魂" in ally.skills:
-						ally.atk += 3.0 if layer == Data.SOUL_FLOOR else 2.0
-			if "自爆" in u.skills:
-				for h in fd.heroes:
-					_hit(u,h,30.0+u.atk*0.75,f)
-				_note("%dF %s 自爆。" % [f+1,u.name])
-			if "分裂" in u.skills and not u.temporary:
-				for i in range(2):
-					if fd.allies.size() >= capacity:
-						break
-					var inherited: Array = ["自爆"] if "自爆" in u.skills else []
-					var child = _base_unit("小骨灵","骨","骨族","近战",u.max_hp*0.34,u.atk*0.45,0.10,0.17,1.0,u.color,inherited,0,false)
-					child.temporary = true
-					child.slot = _free_slot(f)
-					child.x = u.x
-					fd.allies.append(child)
-		for h in fd.heroes.duplicate():
-			if h.hp > 0.0:
-				continue
-			fd.heroes.erase(h)
-			changed = true
-			kills += 1
-			wave_kills += 1
-			qi = minf(max_qi,qi+7.0)
-			var killer = _find_ally(int(h.killer.get("id",-1)))
-			if not killer.is_empty() and "吞魂" in killer.skills:
-				killer.atk += 4.0
-			_note("%dF 击败 %s，获得妖力。" % [f+1,h.name])
-		if not changed:
-			break
-
-func _finish_wave() -> void:
-	for fd in floors:
-		for u in fd.allies.duplicate():
-			if u.temporary:
-				fd.allies.erase(u)
-				continue
-			u.hp = minf(u.max_hp,u.hp+u.max_hp*0.35)
-			u.x = 0.19 + float(u.slot%3)*0.045
-			u.cd = 0.0
-			u.entry = 0.0
-			# 每波复活次数重置。
-			u.revived = false
-		fd.hits.clear()
-	king.hp = minf(king.max_hp,king.hp+60.0)
-	qi = minf(max_qi,qi+35.0)
-	if wave >= MAX_WAVES:
-		state = "won"
-		_note("镇塔仙人已败，四层封印破除！")
-		return
-	state = "reward"
-	upgrades.clear()
-	var options = Data.UPGRADES.duplicate()
-	if capacity >= 6:
-		options = options.filter(func(x): return x.id != "capacity")
-	if spawn_interval <= 2.01:
-		options = options.filter(func(x): return x.id != "speed")
-	if quality >= 5:
-		options = options.filter(func(x): return x.id != "quality")
-	for i in range(3):
-		upgrades.append(options.pop_at(rng.randi_range(0,options.size()-1)))
-	_note("第 %d 波胜利，选择一次妖王突破。" % wave)
-
-func choose_upgrade(index: int) -> bool:
-	if state != "reward" or index < 0 or index >= upgrades.size():
-		return false
-	var choice = upgrades[index]
-	match choice.id:
-		"speed":
-			spawn_interval = maxf(2.0,spawn_interval-0.4)
-		"quality":
-			quality += 1
-		"skill":
-			skill_bonus = minf(0.85,skill_bonus+0.20)
-		"regen":
-			regen += 0.7
-		"power":
-			power *= 1.12
-			for u in waiting:
-				u.atk *= 1.12
-			for fd in floors:
-				for u in fd.allies:
-					u.atk *= 1.12
-		"capacity":
-			capacity = mini(6,capacity+1)
-		"king":
-			king.max_hp += 80.0
-			king.hp = minf(king.max_hp,king.hp+120.0)
-	wave += 1
-	state = "ready"
-	spawn_timer = spawn_interval
-	upgrades.clear()
-	_note("突破：%s。准备第 %d 波。" % [choice.name,wave])
-	return true
+	outcome = ""
+	var template := MonsterData.new()
+	template.monster_id = &"king"
+	template.display_name = "妖王"
+	template.glyph = "王"
+	template.color = Color("e6b67c")
+	template.role = &"核心"
+	template.max_hp = 240
+	template.attack = 24
+	king = manager.factory.create(template, manager.allocate_id())
+	king.floor_index = KING_FLOOR
+	# 保证初始具备攻防选择，再由每回合免费生成补齐候补。
+	for id in [&"black_bear", &"tiger", &"spider", &"carp"]:
+		if manager.generate(id) != null:
+			spawned += 1
+	_note("妖王苏醒。部署小妖，然后点击结算回合。")
+	_begin_round()
 
 func _note(message: String) -> void:
 	logs.push_front(message)
-	if logs.size() > 12:
+	if logs.size() > 40:
 		logs.pop_back()
 
-func recommendation(u: Dictionary, f: int) -> String:
-	if f < 0 or f >= KING_FLOOR:
-		return "妖王专属，不可部署"
-	var skills = u.skills
-	var has_match = (f == Data.GUARD_FLOOR and u.role == "守卫") or (f == Data.POISON_FLOOR and "蛊毒" in skills) or (f == Data.SOUL_FLOOR and "聚魂" in skills)
-	for h in floors[f].heroes:
-		if h.role == "佛修" and "不灭" in skills:
-			return "复活受克"
-		if h.role == "丹修" and "蛊毒" in skills and "禁疗" not in skills:
-			return "剧毒受克"
-		if (h.role == "体修" and ("蛊毒" in skills or "破甲" in skills)) or (h.role == "丹修" and ("禁疗" in skills or "魅惑" in skills)) or (h.role == "符修" and (u.role == "刺客" or "魅惑" in skills)):
-			return "职业克制"
-	return "地形契合" if has_match else ""
+func get_enemies(floor_index: int) -> Array[MonsterInstance]:
+	var result: Array[MonsterInstance] = []
+	if floor_index < 0 or floor_index >= FLOOR_COUNT:
+		return result
+	for hero in enemies[floor_index]:
+		if hero.alive:
+			result.append(hero)
+	return result
+
+func _defenders(floor_index: int) -> Array[MonsterInstance]:
+	var result: Array[MonsterInstance] = []
+	if floor_index == KING_FLOOR:
+		if king.alive:
+			result.append(king)
+	else:
+		result = manager.get_floor_monsters(floor_index)
+	return result
+
+func _begin_round() -> void:
+	turn.set_phase(TurnManager.Phase.ROUND_START)
+	qi = mini(MAX_QI, qi + regen)
+	var free_unit := manager.generate()
+	if free_unit != null:
+		spawned += 1
+		_note("第%d回合 · 免费生成 %s" % [round_number, free_unit.data.display_name])
+	else:
+		_note("候补已满，本回合免费生成跳过。")
+	if round_number <= MAX_BATCHES:
+		_spawn_batch()
+	turn.set_phase(TurnManager.Phase.PLAYER_ACTION)
+
+func _spawn_batch() -> void:
+	if round_number == 1:
+		spawn_hero(0)
+	elif round_number == 2:
+		spawn_hero(1)
+	else:
+		var count := 1 if round_number < 5 else 2
+		var upper := mini(4, round_number - 2)
+		for i in range(count):
+			spawn_hero(manager.factory.rng.randi_range(0, upper))
+	if round_number == MAX_BATCHES:
+		spawn_hero(5)
+	_note("第%d批勇者进入山门。" % round_number)
+
+func spawn_hero(kind: int) -> MonsterInstance:
+	if kind < 0 or kind >= Data.HEROES.size():
+		return null
+	var info: Dictionary = Data.HEROES[kind]
+	var template := MonsterData.new()
+	template.monster_id = StringName(info.id)
+	template.display_name = info.name
+	template.glyph = info.glyph
+	template.color = Color(info.color)
+	template.role = StringName(info.name)
+	template.max_hp = info.hp
+	template.attack = info.atk
+	var hero := manager.factory.create(template, manager.allocate_id(), true)
+	hero.floor_index = 0
+	enemies[0].append(hero)
+	entered += 1
+	return hero
+
+func generate() -> bool:
+	if not can_act or qi < spawn_cost:
+		return false
+	var unit := manager.generate()
+	if unit == null:
+		return false
+	qi -= spawn_cost
+	spawned += 1
+	_note("催生 %s，消耗%d妖力。" % [unit.data.display_name, spawn_cost])
+	return true
+
+func deploy(id: int, floor_index: int) -> bool:
+	if not can_act:
+		return false
+	var unit := manager.get_monster(id)
+	if unit == null:
+		return false
+	var ok := manager.deploy_monster(id, floor_index) if unit.floor_index == -1 else manager.move_monster(id, floor_index)
+	if ok:
+		skills.on_deployed(unit)
+		_note("%s 驻守%dF。" % [unit.data.display_name, floor_index+1])
+	return ok
+
+func recall(id: int) -> bool:
+	return can_act and manager.recall_monster(id)
+
+func recycle(id: int) -> bool:
+	if not can_act or not manager.recycle_monster(id):
+		return false
+	qi = mini(MAX_QI, qi + RECYCLE_VALUE)
+	_note("炼化候补妖怪，恢复%d妖力。" % RECYCLE_VALUE)
+	return true
+
+func resolve_round() -> bool:
+	if not can_act:
+		return false
+	turn.set_phase(TurnManager.Phase.COMBAT)
+	# 鲤鱼与护体在玩家布阵后、实际攻防前触发。
+	for f in range(KING_FLOOR):
+		for unit in _defenders(f):
+			skills.on_round_start(unit, _defenders(f))
+	# 先全塔防守方行动，再由存活勇者反击。
+	for f in range(FLOOR_COUNT):
+		for unit in _defenders(f):
+			if unit.alive:
+				_act_defender(unit, f)
+	for f in range(FLOOR_COUNT):
+		for hero in get_enemies(f):
+			if hero.alive:
+				_act_hero(hero, f)
+	if not king.alive:
+		_finish("lost")
+		return true
+	turn.set_phase(TurnManager.Phase.EFFECT_RESOLUTION)
+	for f in range(FLOOR_COUNT):
+		for hero in get_enemies(f):
+			var stacks := int(hero.statuses.get("poison", 0))
+			if stacks > 0:
+				var owner := manager.get_monster(int(hero.statuses.get("poison_owner", -1)))
+				_raw_damage(owner, hero, stacks, f, true)
+				hero.statuses["poison"] = maxi(0, stacks-1)
+				_note("%dF %s受到%d毒素伤害。" % [f+1, hero.data.display_name, stacks])
+		if f < KING_FLOOR:
+			for unit in _defenders(f):
+				var revived := skills.on_round_end(unit, manager, remains[f])
+				if revived != null:
+					remains[f] -= 2
+					_note("%dF 白骨精复生%s。" % [f+1, revived.data.display_name])
+	turn.set_phase(TurnManager.Phase.ENEMY_ADVANCE)
+	_advance_enemies()
+	turn.set_phase(TurnManager.Phase.ROUND_END)
+	turn.round_ended.emit(round_number)
+	if round_number >= MAX_BATCHES and enemy_count() == 0:
+		_finish("won")
+	elif round_number in [3, 6, 9]:
+		_prepare_rewards()
+	else:
+		_next_round()
+	return true
+
+func _act_defender(unit: MonsterInstance, f: int) -> void:
+	var targets := get_enemies(f)
+	var target_floor := f
+	var attacks := unit.data.attack_count
+	# 巡天只在本层无敌时支援相邻楼层；不改变驻守位置。
+	if targets.is_empty() and unit.has_skill(&"patrol"):
+		for neighbor in [f+1, f-1]:
+			if neighbor >= 0 and neighbor < FLOOR_COUNT and not get_enemies(neighbor).is_empty():
+				target_floor = neighbor
+				targets = get_enemies(neighbor)
+				attacks = 1
+				_note("金翅大鹏巡天支援%dF。" % (neighbor+1))
+				break
+	for i in range(attacks):
+		targets = get_enemies(target_floor)
+		var target := skills.pick_target(unit, targets)
+		if target == null:
+			break
+		var damage := roundi(unit.attack * 1.15) if unit == king else unit.attack
+		_direct_attack(unit, target, damage, target_floor)
+		skills.on_hit(unit, target, target_floor)
+
+func _act_hero(hero: MonsterInstance, f: int) -> void:
+	var defenders := _defenders(f)
+	if defenders.is_empty():
+		return
+	if hero.data.role == &"丹修":
+		for ally in get_enemies(f):
+			if ally.current_hp < ally.data.max_hp or int(ally.statuses.get("poison", 0)) > 0:
+				ally.heal(8)
+				ally.statuses["poison"] = 0
+				_note("%dF 丹修治疗并净化%s。" % [f+1, ally.data.display_name])
+				return
+	if hero.data.role in [&"符修", &"镇塔仙人"]:
+		for target in defenders:
+			if target.alive:
+				_direct_attack(hero, target, hero.attack, f, false)
+	else:
+		_direct_attack(hero, defenders.front(), hero.attack, f)
+
+func _direct_attack(attacker: MonsterInstance, target: MonsterInstance, amount: int, f: int, allow_guard: bool = true) -> void:
+	if not target.alive:
+		return
+	# 单体攻击可由黑熊分担，群体攻击不能重复分摊。
+	if allow_guard and not target.is_hero and target != king:
+		for guard in _defenders(f):
+			if guard != target and guard.has_skill(&"guard_ally"):
+				var share := ceili(amount/2.0)
+				_raw_damage(attacker, guard, share, f)
+				amount -= share
+				break
+	_raw_damage(attacker, target, amount, f)
+
+func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int, f: int, poison: bool = false) -> void:
+	if not target.alive or amount <= 0:
+		return
+	if not poison:
+		if target.data.role == &"体修":
+			amount = ceili(amount * 0.75)
+		if f == Data.GUARD_FLOOR and target.data.role == &"坦克":
+			amount = ceili(amount * 0.8)
+		var absorbed := mini(target.armor, amount)
+		target.armor -= absorbed
+		amount -= absorbed
+	if amount <= 0:
+		return
+	target.last_attacker_id = attacker.instance_id if attacker != null else -1
+	target.last_attacker_role = attacker.data.role if attacker != null else &""
+	target.current_hp = maxi(0, target.current_hp - amount)
+	if not target.alive and not target.death_processed:
+		target.death_processed = true
+		if target.is_hero:
+			kills += 1
+			qi = mini(MAX_QI, qi+4)
+			if attacker != null:
+				skills.on_kill(attacker)
+			_note("%dF 击败%s，妖力+4。" % [f+1, target.data.display_name])
+		elif target != king:
+			if not target.revival_used:
+				remains[f] += 1
+			_note("%dF %s阵亡。" % [f+1, target.data.display_name])
+			manager.roster_changed.emit()
+
+func _advance_enemies() -> void:
+	# 倒序推进：本回合移入上一层的勇者不会再次处理。
+	for f in range(KING_FLOOR, -1, -1):
+		var survivors := get_enemies(f)
+		enemies[f] = []
+		for hero in survivors:
+			if f == KING_FLOOR:
+				enemies[f].append(hero)
+			elif hero.statuses.get("rooted", false):
+				hero.statuses["rooted"] = false
+				enemies[f].append(hero)
+			else:
+				hero.floor_index = f+1
+				enemies[f+1].append(hero)
+				if f+1 == KING_FLOOR:
+					breakthroughs += 1
+	# 上面每层在移动之前已清理阵亡者，4F 永不越界。
+
+func enemy_count() -> int:
+	var count := 0
+	for f in range(FLOOR_COUNT):
+		count += get_enemies(f).size()
+	return count
+
+func _next_round() -> void:
+	turn.next_round()
+	_begin_round()
+
+func _prepare_rewards() -> void:
+	upgrades.clear()
+	var pool := Data.UPGRADES.duplicate()
+	pool = pool.filter(func(item): return (item.id != "capacity" or manager.capacity < 6) and (item.id != "summon" or spawn_cost > 4))
+	for i in range(mini(3, pool.size())):
+		upgrades.append(pool.pop_at(manager.factory.rng.randi_range(0, pool.size()-1)))
+	turn.set_phase(TurnManager.Phase.REWARD)
+
+func choose_upgrade(index: int) -> bool:
+	if turn.phase != TurnManager.Phase.REWARD or index < 0 or index >= upgrades.size():
+		return false
+	var choice: Dictionary = upgrades[index]
+	match choice.id:
+		"regen": regen += 4
+		"capacity": manager.capacity = mini(6, manager.capacity+1)
+		"king": king.heal(60)
+		"summon": spawn_cost = maxi(4, spawn_cost-2)
+		"armor":
+			for f in range(KING_FLOOR):
+				for unit in _defenders(f):
+					unit.armor += 8
+	_note("强化：%s。" % choice.name)
+	upgrades.clear()
+	_next_round()
+	return true
+
+func _finish(result: String) -> void:
+	outcome = result
+	turn.set_phase(TurnManager.Phase.FINISHED)
+	_note("妖王陨落。" if result == "lost" else "十批勇者全部击败，四层封印破除！")

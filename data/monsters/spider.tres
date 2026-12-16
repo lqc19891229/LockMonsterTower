@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="MonsterData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/monsters/monster_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+monster_id = &"spider"
+display_name = "蜘蛛精"
+glyph = "蛛"
+color = Color(0.54902, 0.77647, 0.55294, 1)
+description = "毒素跨层保留，首次束缚使该勇者停留一回合。"
+max_hp = 25
+attack = 5
+attack_count = 1
+capacity_cost = 1
+role = &"控制"
+tags = Array[StringName]([&"控制", &"毒"])
+skills = Array[StringName]([&"poison", &"web"])
+spawn_weight = 100.0

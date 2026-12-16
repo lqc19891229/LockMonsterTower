@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="MonsterData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/monsters/monster_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+monster_id = &"tiger"
+display_name = "虎先锋"
+glyph = "虎"
+color = Color(0.83137, 0.60784, 0.41176, 1)
+description = "击杀勇者后增加本局攻击，适合收割残血。"
+max_hp = 45
+attack = 15
+attack_count = 1
+capacity_cost = 2
+role = &"输出"
+tags = Array[StringName]([&"近战", &"成长"])
+skills = Array[StringName]([&"hunt"])
+spawn_weight = 100.0

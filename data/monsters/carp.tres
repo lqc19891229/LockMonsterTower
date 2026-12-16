@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="MonsterData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/monsters/monster_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+monster_id = &"carp"
+display_name = "鲤鱼精"
+glyph = "鲤"
+color = Color(0.49412, 0.72941, 0.80000, 1)
+description = "每回合治疗最虚弱友军，溢出治疗转化为护盾。"
+max_hp = 30
+attack = 4
+attack_count = 1
+capacity_cost = 1
+role = &"治疗"
+tags = Array[StringName]([&"治疗", &"护盾"])
+skills = Array[StringName]([&"spring"])
+spawn_weight = 100.0

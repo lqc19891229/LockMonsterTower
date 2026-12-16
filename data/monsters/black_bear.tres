@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="MonsterData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/monsters/monster_data.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+monster_id = &"black_bear"
+display_name = "黑熊精"
+glyph = "熊"
+color = Color(0.47843, 0.66275, 0.56471, 1)
+description = "厚甲前排，部署后首次获得护甲，能分担同层友军伤害。"
+max_hp = 80
+attack = 8
+attack_count = 1
+capacity_cost = 2
+role = &"坦克"
+tags = Array[StringName]([&"近战", &"护甲"])
+skills = Array[StringName]([&"armor_up", &"guard_ally"])
+spawn_weight = 100.0
