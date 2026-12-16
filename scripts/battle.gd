@@ -122,6 +122,12 @@ func _defenders(floor_index: int) -> Array[MonsterInstance]:
 
 func _begin_round() -> void:
 	turn.set_phase(TurnManager.Phase.ROUND_START)
+	for unit in manager.monsters.values():
+		skills.reset_round(unit)
+	for f in range(FLOOR_COUNT):
+		for hero in get_enemies(f):
+			skills.reset_round(hero)
+	skills.reset_round(king)
 	qi = mini(MAX_QI, qi + regen)
 	var free_unit := manager.generate()
 	if free_unit != null:
@@ -252,7 +258,7 @@ func deploy(id: int, floor_index: int) -> bool:
 	var ok := manager.move_monster(id, floor_index) if moving else manager.deploy_monster(id, floor_index)
 	if ok:
 		qi -= cost
-		skills.on_deployed(unit)
+		skills.on_deployed(unit,_defenders(floor_index))
 		_note("%s 调防至%dF，消耗%d妖力。" % [unit.data.display_name, floor_index+1, cost] if moving else "%s 驻守%dF。" % [unit.data.display_name, floor_index+1])
 	return ok
 
@@ -333,29 +339,27 @@ func resolve_round(capture_replay: bool = false) -> bool:
 func _start_floor_skills(f: int) -> void:
 	for unit in _defenders(f):
 		skills.on_round_start(unit, _defenders(f))
-		if unit.has_skill(&"armor_up") or unit.has_skill(&"bull_armor") or unit.has_skill(&"spring"):
+		if skills.has_event(unit,"clash_start"):
 			_record_replay("%dF %s发动回合技能。" % [f+1, unit.data.display_name], "skill", unit)
 
 ## 每个大回合只执行一次护法光环与专属阵印；首领的追加交锋不会重复触发。
 func _start_protector_effects() -> void:
-	var protector := manager.get_protector()
-	if protector!=null and protector.alive and protector.has_skill(&"bull_banner") and protector.floor_index>=0 and protector.floor_index<KING_FLOOR and not is_floor_sealed(protector.floor_index):
-		var f := protector.floor_index
-		for ally in _defenders(f):
-			if ally!=protector and skills.grant_armor(ally,3,20)>0:
-				_record_replay("%dF 平天威势：%s获得护甲。" % [f+1,ally.data.display_name],"skill",protector,ally)
+	for f in range(KING_FLOOR):
+		for unit in _defenders(f):
+			for result in skills.dispatch("round_start",unit,{},_defenders(f)):
+				_record_replay("%dF %s：%s。" % [f+1,skills.catalog.description(result.skill).get_slice("：",0),result.target.data.display_name],"skill",result.owner,result.target)
 	for f in range(KING_FLOOR):
 		var level := manager.path_level(f,"bull_wall")
 		var allies := _defenders(f)
 		if level>0 and not allies.is_empty():
 			var front: MonsterInstance=allies.front()
-			var granted := skills.grant_armor(front,4*level,24)
+			var granted := skills.grant_armor(front,4*level,24,allies)
 			if granted>0:
 				_record_replay("%dF 玄牛铁壁阵：%s护甲+%d。" % [f+1,front.data.display_name,granted],"skill",null,front)
 
 func _first_strike_on_floor(f: int, local_only: bool = false) -> void:
 	for unit in _defenders(f):
-		if unit.alive and unit.has_skill(&"first_strike"):
+		if unit.alive and bool(skills.trait_value(unit,"initiative",false)):
 			# 首领的追加交锋只作用于决战楼层，不追加跨层支援。
 			if not local_only or not get_enemies(f).is_empty():
 				_act_defender(unit,f)
@@ -369,7 +373,7 @@ func _exchange_floor(f: int, show_stages: bool = true) -> void:
 	if show_stages and not get_enemies(f).is_empty() and not _defenders(f).is_empty():
 		_stage_replay("%dF 妖怪反击" % (f+1), "存活妖怪依次反击。")
 	for unit in _defenders(f):
-		if unit.alive and not unit.has_skill(&"first_strike"):
+		if unit.alive and not bool(skills.trait_value(unit,"initiative",false)):
 			_act_defender(unit, f)
 
 func _resolve_floor_effects(f: int) -> void:
@@ -384,11 +388,12 @@ func _resolve_floor_effects(f: int) -> void:
 			_record_replay("%dF %s毒发。" % [f+1,hero.data.display_name],"poison",null,hero,old_hp-hero.current_hp)
 	if f < KING_FLOOR and not is_floor_sealed(f):
 		for unit in _defenders(f):
-			var revived := skills.on_round_end(unit, manager, remains[f])
+			var result := skills.resolve_round_end(unit, manager, remains[f])
+			var revived: MonsterInstance = result.get("revived")
 			if revived != null:
-				remains[f] -= 2
-				_note("%dF 白骨精复生%s。" % [f+1, revived.data.display_name])
-				_record_replay("%dF 白骨精复生%s。" % [f+1,revived.data.display_name],"skill",unit,revived)
+				remains[f] = int(result.remains)
+				_note("%dF %s复生%s。" % [f+1,unit.data.display_name,revived.data.display_name])
+				_record_replay("%dF %s复生%s。" % [f+1,unit.data.display_name,revived.data.display_name],"skill",unit,revived)
 
 ## 首领连战只作用于所在楼层，每次交锋均触发技能，其他楼层仍只交锋一次。
 func _boss_floor_clash(f: int) -> void:
@@ -468,6 +473,7 @@ func preview_round() -> Dictionary:
 	if not can_act:
 		return {}
 	var simulation = get_script().new()
+	simulation.skills.catalog = skills.catalog
 	simulation.manager.protector_id = manager.protector_id
 	simulation.manager.floor_paths.assign(manager.floor_paths)
 	simulation.manager.floor_levels.assign(manager.floor_levels)
@@ -520,13 +526,13 @@ func _act_defender(unit: MonsterInstance, f: int) -> void:
 	var target_floor := f
 	var attacks := unit.data.attack_count
 	# 巡天只在本层无敌时支援相邻楼层；不改变驻守位置。
-	if targets.is_empty() and unit.has_skill(&"patrol"):
+	if targets.is_empty() and bool(skills.trait_value(unit,"patrol",false)):
 		for neighbor in [f+1, f-1]:
 			if neighbor >= 0 and neighbor < FLOOR_COUNT and not is_floor_sealed(neighbor) and not get_enemies(neighbor).is_empty():
 				target_floor = neighbor
 				targets = get_enemies(neighbor)
 				attacks = 1
-				_note("金翅大鹏巡天支援%dF。" % (neighbor+1))
+				_note("%s巡天支援%dF。" % [unit.data.display_name,neighbor+1])
 				break
 	for i in range(attacks):
 		targets = get_enemies(target_floor)
@@ -534,7 +540,7 @@ func _act_defender(unit: MonsterInstance, f: int) -> void:
 		if target == null:
 			break
 		var damage := roundi(unit.attack * 1.15) if unit == king else effective_attack(unit)
-		skills.consume_armor_attack_bonus(unit)
+		skills.consume_armor_attack_bonus(unit,_defenders(unit.floor_index),target)
 		_direct_attack(unit, target, damage, target_floor, true, true)
 
 func _act_hero(hero: MonsterInstance, f: int) -> void:
@@ -560,26 +566,26 @@ func _direct_attack(attacker: MonsterInstance, target: MonsterInstance, amount: 
 	if not target.alive:
 		return
 	var old_hp := target.current_hp
-	var old_armor := target.armor
 	var guarded := ""
 	# 单体攻击可由黑熊分担，群体攻击不能重复分摊。
 	if allow_guard and not target.is_hero and target != king:
 		for guard in _defenders(f):
-			if guard != target and guard.has_skill(&"guard_ally"):
-				var share := ceili(amount/2.0)
+			if guard != target and float(skills.trait_value(guard,"guard_fraction",0.0))>0.0:
+				var share := ceili(amount*clampf(float(skills.trait_value(guard,"guard_fraction",0.0)),0.0,1.0))
 				_raw_damage(attacker, guard, share, f)
 				guarded = "（%s分担）" % guard.data.display_name
 				amount -= share
 				break
-	_raw_damage(attacker, target, amount, f)
+	var absorbed := _raw_damage(attacker, target, amount, f)
 	if apply_hit_skill:
-		skills.on_hit(attacker,target,f)
+		skills.on_hit(attacker,target,f,_defenders(attacker.floor_index))
 	_record_replay("%dF %s → %s%s" % [f+1,attacker.data.display_name,target.data.display_name,guarded],
-		"attack",attacker,target,old_hp-target.current_hp,old_armor-target.armor)
+		"attack",attacker,target,old_hp-target.current_hp,absorbed)
 
-func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int, f: int, poison: bool = false) -> void:
+func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int, f: int, poison: bool = false) -> int:
 	if not target.alive or amount <= 0:
-		return
+		return 0
+	var absorbed := 0
 	if not poison:
 		if target.data.role == &"体修":
 			amount = ceili(amount * 0.75)
@@ -592,12 +598,12 @@ func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int
 				var formation := _defenders(f)
 				if not formation.is_empty() and formation.front()==target:
 					amount = maxi(1,amount-guard_level*2)
-		var absorbed := mini(target.armor, amount)
+		absorbed = mini(target.armor, amount)
 		target.armor -= absorbed
-		skills.on_armor_absorbed(target,absorbed)
+		skills.on_armor_absorbed(target,absorbed,target.armor==0,get_enemies(f) if target.is_hero else _defenders(f),attacker)
 		amount -= absorbed
 	if amount <= 0:
-		return
+		return absorbed
 	target.last_attacker_id = attacker.instance_id if attacker != null else -1
 	target.last_attacker_role = attacker.data.role if attacker != null else &""
 	target.current_hp = maxi(0, target.current_hp - amount)
@@ -607,13 +613,14 @@ func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int
 			kills += 1
 			qi = mini(MAX_QI, qi+4)
 			if attacker != null:
-				skills.on_kill(attacker)
+				skills.on_kill(attacker,target,_defenders(attacker.floor_index))
 			_note("%dF 击败%s，妖力+4。" % [f+1, target.data.display_name])
 		elif target != king:
 			if not target.revival_used:
 				remains[f] += 1
 			_note("%dF %s阵亡。" % [f+1, target.data.display_name])
 			manager.roster_changed.emit()
+	return absorbed
 
 func _advance_enemies() -> Array[MonsterInstance]:
 	var arrivals: Array[MonsterInstance] = []

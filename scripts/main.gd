@@ -504,7 +504,7 @@ func _inspector() -> void:
 		_bar(Rect2(1010,210,391,8),float(u.current_hp)/u.data.max_hp,GREEN)
 		var y := 232.0
 		for id in u.data.skills:
-			_label(Vector2(1010,y),Data.SKILL_INFO.get(id,String(id)),12,TEXT,392)
+			_label(Vector2(1010,y),game.skills.catalog.description(id),12,TEXT,392)
 			y += 16
 		var forecast := _predicted(u)
 		var desc := "候补可重新部署" if u.floor_index < 0 else "站位 %d · 结算后 %s" % [game.manager.get_floor_monsters(u.floor_index).find(u)+1, "阵亡" if not forecast.get("alive",true) else "HP %d · 护甲 %d" % [forecast.get("hp",u.current_hp),forecast.get("armor",u.armor)]]
