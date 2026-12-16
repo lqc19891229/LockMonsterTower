@@ -31,7 +31,7 @@ func on_hit(attacker: MonsterInstance, target: MonsterInstance, floor_index: int
 	if attacker.has_skill(&"poison"):
 		target.statuses["poison"] = int(target.statuses.get("poison", 0)) + (3 if floor_index == 1 else 2)
 		target.statuses["poison_owner"] = attacker.instance_id
-	if attacker.has_skill(&"web") and not target.statuses.get("web_used", false):
+	if attacker.has_skill(&"web") and target.data.monster_id != &"boss" and not target.statuses.get("web_used", false):
 		target.statuses["web_used"] = true
 		target.statuses["rooted"] = true
 
