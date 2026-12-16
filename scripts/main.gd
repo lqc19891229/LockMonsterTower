@@ -209,7 +209,10 @@ func _inspector() -> void:
 		var forecast := _predicted(u)
 		var desc := "候补可重新部署" if u.floor_index < 0 else "站位 %d · 结算后 %s" % [game.manager.get_floor_monsters(u.floor_index).find(u)+1, "阵亡" if not forecast.get("alive",true) else "HP %d · 护甲 %d" % [forecast.get("hp",u.current_hp),forecast.get("armor",u.armor)]]
 		_label(Vector2(1010,294),desc,13,RED if not forecast.get("alive",true) else MUTED,392)
-		var formation: Array[MonsterInstance] = game.manager.get_floor_monsters(u.floor_index) if u.floor_index>=0 else []
+		# 候补没有阵型；使用显式类型化空数组，避免三元表达式产生普通 Array。
+		var formation: Array[MonsterInstance] = []
+		if u.floor_index >= 0:
+			formation = game.manager.get_floor_monsters(u.floor_index)
 		var order := formation.find(u)
 		_button(Rect2(1010,310,94,34),"前移 [←]","shift_front",game.can_act and order>0)
 		_button(Rect2(1109,310,94,34),"后移 [→]","shift_back",game.can_act and order>=0 and order<formation.size()-1)
