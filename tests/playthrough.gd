@@ -31,7 +31,29 @@ func _initialize() -> void:
 				for h in battle.get_enemies(f):
 					units[h.instance_id] = h
 			var predicted: Dictionary = battle.preview_round()
-			battle.resolve_round()
+			var played_round: int = battle.round_number
+			battle.resolve_round(true)
+			var first: Dictionary = battle.replay_frames.front()
+			var last: Dictionary = battle.replay_frames.back()
+			if first.round!=played_round or last.round!=played_round or last.king.current_hp!=predicted.king_hp or first.kind!="stage" or last.stage!="结算完成":
+				failures+=1
+				push_error("Replay round mismatch seed %d" % seed_value)
+			var viewed: Dictionary = {last.king.instance_id:last.king}
+			for unit in last.waiting:
+				viewed[unit.instance_id]=unit
+			for floor_view in last.floors:
+				for unit in floor_view.defenders + floor_view.heroes:
+					viewed[unit.instance_id]=unit
+			for id in units:
+				var expected_view: Dictionary=predicted.units[id]
+				if expected_view.alive:
+					var snapshot: MonsterInstance=viewed.get(id)
+					if snapshot==null or snapshot==units[id] or snapshot.current_hp!=expected_view.hp or snapshot.floor_index!=expected_view.floor or snapshot.armor!=expected_view.armor or snapshot.attack!=expected_view.attack:
+						failures+=1
+						push_error("Replay snapshot mismatch seed %d id %d" % [seed_value,id])
+				elif viewed.has(id) and id!=last.king.instance_id:
+					failures+=1
+					push_error("Dead unit shown as active in replay")
 			for id in units:
 				var u: MonsterInstance = units[id]
 				var expected: Dictionary=predicted.units.get(id,{})
@@ -46,7 +68,7 @@ func _initialize() -> void:
 		if battle.outcome.is_empty():
 			failures+=1
 		print("seed %d: %s round %d, king hp %d, kills %d/%d" % [seed_value,battle.outcome,battle.round_number,battle.king.current_hp,battle.kills,battle.entered])
-	print("Sample strategy wins %d/10; preview mismatches / unfinished runs %d" % [wins,failures])
+	print("Sample strategy wins %d/10; preview/replay mismatches / unfinished runs %d" % [wins,failures])
 	quit(1 if failures>0 or wins==0 else 0)
 
 func _deploy_available(battle) -> void:
