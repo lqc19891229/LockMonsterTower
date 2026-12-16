@@ -25,6 +25,10 @@ var breakthroughs: int = 0
 var logs: Array[String] = []
 var upgrades: Array = []
 var outcome: String = ""
+# 只在真实回合按需捕获独立快照。预演与普通无演出测试不会产生这些帧。
+var replay_frames: Array[Dictionary] = []
+var _capture_replay := false
+var _replay_stage := ""
 var waiting: Array[MonsterInstance]:
 	get:
 		return manager.get_waiting_monsters()
@@ -49,6 +53,9 @@ func reset(seed_value: int = -1) -> void:
 	entered = 0
 	breakthroughs = 0
 	logs.clear()
+	replay_frames.clear()
+	_capture_replay = false
+	_replay_stage = ""
 	upgrades.clear()
 	outcome = ""
 	var template := MonsterData.new()
@@ -193,10 +200,39 @@ func recycle(id: int) -> bool:
 	_note("炼化候补妖怪，恢复%d妖力。" % RECYCLE_VALUE)
 	return true
 
-func resolve_round() -> bool:
+func _copy_units(units: Array[MonsterInstance]) -> Array[MonsterInstance]:
+	var result: Array[MonsterInstance] = []
+	for unit in units:
+		result.append(unit.copy_state())
+	return result
+
+## 快照是展示层数据，绝不参与战斗计算。每帧为该事件完成后的真实状态。
+func _record_replay(message: String, kind: String = "stage", actor: MonsterInstance = null, target: MonsterInstance = null, hp_loss: int = 0, shield_loss: int = 0) -> void:
+	if not _capture_replay:
+		return
+	var floor_views: Array[Dictionary] = []
+	for f in range(FLOOR_COUNT):
+		floor_views.append({"defenders":_copy_units(_defenders(f)), "heroes":_copy_units(get_enemies(f)),
+			"used":manager.used_capacity(f), "remains":remains[f]})
+	replay_frames.append({"round":round_number, "stage":_replay_stage, "message":message, "kind":kind,
+		"actor":actor.instance_id if actor != null else -1, "target":target.instance_id if target != null else -1,
+		"hp_loss":hp_loss, "shield_loss":shield_loss, "target_dead":target != null and not target.alive,
+		"floors":floor_views, "waiting":_copy_units(waiting), "king":king.copy_state(), "qi":qi,
+		"capacity":manager.capacity, "kills":kills, "breakthroughs":breakthroughs})
+
+func _stage_replay(stage: String, message: String) -> void:
+	_replay_stage = stage
+	_record_replay(message)
+
+func resolve_round(capture_replay: bool = false) -> bool:
 	if not can_act:
 		return false
+	replay_frames.clear()
+	_capture_replay = capture_replay
+	_stage_replay("布阵结束", "阵型锁定，开始本回合战斗。")
 	_resolve_current_round()
+	_stage_replay("结算完成", "妖王陨落。" if not king.alive else "本回合战斗结束。")
+	_capture_replay = false
 	if not outcome.is_empty():
 		return true
 	if round_number >= MAX_BATCHES and enemy_count() == 0:
@@ -210,42 +246,56 @@ func resolve_round() -> bool:
 ## 真实战斗和预演共用同一条结算路径；不负责新回合生成或奖励抽取。
 func _resolve_current_round() -> void:
 	turn.set_phase(TurnManager.Phase.COMBAT)
+	_stage_replay("护体与治疗", "回合开始技能触发。")
 	for f in range(KING_FLOOR):
 		for unit in _defenders(f):
 			skills.on_round_start(unit, _defenders(f))
+			if unit.has_skill(&"armor_up") or unit.has_skill(&"spring"):
+				_record_replay("%dF %s发动回合技能。" % [f+1, unit.data.display_name], "skill", unit)
 	# 全塔疾袭先手：每个拥有该技能的妖怪至多进行一次行动。
+	_stage_replay("疾袭", "拥有疾袭的妖怪先行动。")
 	for f in range(FLOOR_COUNT):
 		for unit in _defenders(f):
 			if unit.alive and unit.has_skill(&"first_strike"):
 				_act_defender(unit,f)
 	# 常规勇者先攻、存活妖怪反击；每层均按队列前至后。
 	for f in range(FLOOR_COUNT):
+		if not get_enemies(f).is_empty() and not _defenders(f).is_empty():
+			_stage_replay("%dF 勇者先攻" % (f+1), "勇者向前排发动攻击。")
 		for hero in get_enemies(f):
 			if hero.alive:
 				_act_hero(hero, f)
 		if not king.alive:
 			_finish("lost")
 			return
+		if not get_enemies(f).is_empty() and not _defenders(f).is_empty():
+			_stage_replay("%dF 妖怪反击" % (f+1), "存活妖怪依次反击。")
 		for unit in _defenders(f):
 			if unit.alive and not unit.has_skill(&"first_strike"):
 				_act_defender(unit, f)
 	turn.set_phase(TurnManager.Phase.EFFECT_RESOLUTION)
+	_stage_replay("效果结算", "处理毒素伤害与聚骨重生。")
 	for f in range(FLOOR_COUNT):
 		for hero in get_enemies(f):
 			var stacks := int(hero.statuses.get("poison", 0))
 			if stacks > 0:
 				var owner := manager.get_monster(int(hero.statuses.get("poison_owner", -1)))
+				var old_hp := hero.current_hp
 				_raw_damage(owner, hero, stacks, f, true)
 				hero.statuses["poison"] = maxi(0, stacks-1)
 				_note("%dF %s受到%d毒素伤害。" % [f+1, hero.data.display_name, stacks])
+				_record_replay("%dF %s毒发。" % [f+1,hero.data.display_name],"poison",null,hero,old_hp-hero.current_hp)
 		if f < KING_FLOOR:
 			for unit in _defenders(f):
 				var revived := skills.on_round_end(unit, manager, remains[f])
 				if revived != null:
 					remains[f] -= 2
 					_note("%dF 白骨精复生%s。" % [f+1, revived.data.display_name])
+					_record_replay("%dF 白骨精复生%s。" % [f+1,revived.data.display_name],"skill",unit,revived)
 	turn.set_phase(TurnManager.Phase.ENEMY_ADVANCE)
+	_stage_replay("勇者推进", "未被束缚的存活勇者向上一层推进。")
 	var arrivals := _advance_enemies()
+	_record_replay("楼层推进完毕。","advance")
 	# 仅新进入4F的勇者发动迎击；旧敌人本回合不重复行动。
 	_king_gate_clash(arrivals)
 	if not king.alive:
@@ -315,8 +365,7 @@ func _act_defender(unit: MonsterInstance, f: int) -> void:
 		if target == null:
 			break
 		var damage := roundi(unit.attack * 1.15) if unit == king else unit.attack
-		_direct_attack(unit, target, damage, target_floor)
-		skills.on_hit(unit, target, target_floor)
+		_direct_attack(unit, target, damage, target_floor, true, true)
 
 func _act_hero(hero: MonsterInstance, f: int) -> void:
 	var defenders := _defenders(f)
@@ -328,6 +377,7 @@ func _act_hero(hero: MonsterInstance, f: int) -> void:
 				ally.heal(8)
 				ally.statuses["poison"] = 0
 				_note("%dF 丹修治疗并净化%s。" % [f+1, ally.data.display_name])
+				_record_replay("%dF 丹修治疗并净化%s。" % [f+1,ally.data.display_name],"skill",hero,ally)
 				return
 	if hero.data.role in [&"符修", &"镇塔仙人"]:
 		for target in defenders:
@@ -336,18 +386,26 @@ func _act_hero(hero: MonsterInstance, f: int) -> void:
 	else:
 		_direct_attack(hero, defenders.front(), hero.attack, f)
 
-func _direct_attack(attacker: MonsterInstance, target: MonsterInstance, amount: int, f: int, allow_guard: bool = true) -> void:
+func _direct_attack(attacker: MonsterInstance, target: MonsterInstance, amount: int, f: int, allow_guard: bool = true, apply_hit_skill: bool = false) -> void:
 	if not target.alive:
 		return
+	var old_hp := target.current_hp
+	var old_armor := target.armor
+	var guarded := ""
 	# 单体攻击可由黑熊分担，群体攻击不能重复分摊。
 	if allow_guard and not target.is_hero and target != king:
 		for guard in _defenders(f):
 			if guard != target and guard.has_skill(&"guard_ally"):
 				var share := ceili(amount/2.0)
 				_raw_damage(attacker, guard, share, f)
+				guarded = "（黑熊分担）"
 				amount -= share
 				break
 	_raw_damage(attacker, target, amount, f)
+	if apply_hit_skill:
+		skills.on_hit(attacker,target,f)
+	_record_replay("%dF %s → %s%s" % [f+1,attacker.data.display_name,target.data.display_name,guarded],
+		"attack",attacker,target,old_hp-target.current_hp,old_armor-target.armor)
 
 func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int, f: int, poison: bool = false) -> void:
 	if not target.alive or amount <= 0:
@@ -403,6 +461,7 @@ func _king_gate_clash(arrivals: Array[MonsterInstance]) -> void:
 	if arrivals.is_empty() or not king.alive:
 		return
 	_note("妖王殿迎敌：%d名新闯入者立即交锋。" % arrivals.size())
+	_stage_replay("妖王迎敌", "新闯入者立即挑战妖王，妖王震波反击。")
 	for hero in arrivals:
 		if not king.alive:
 			return
