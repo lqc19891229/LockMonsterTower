@@ -12,6 +12,7 @@ func _initialize() -> void:
 	_test_skills()
 	_test_formation_and_initiative()
 	_test_gate_and_prediction()
+	_test_boss_duel()
 	_test_outcomes()
 	print("Smoke checks complete. Total: %d Failures: %d" % [checks, failures])
 	quit(1 if failures>0 else 0)
@@ -117,13 +118,12 @@ func _test_rounds() -> void:
 	b.resolve_round()
 	check(target.floor_index==2,"second resolve moves one more floor")
 	b.resolve_round()
-	check(target.floor_index==3 and b.turn.phase==TurnManager.Phase.REWARD,"third round arrives 4F and opens reward")
+	check(target.floor_index==3 and not target.alive and b.turn.phase==TurnManager.Phase.REWARD,"third round reaches 4F, resolves continuous duel, then opens reward")
 	check(not b.resolve_round() and b.round_number==3,"cannot skip reward with round button")
 	check(b.choose_upgrade(0) and b.round_number==4,"reward advances to next round once")
 	var old_king_hp: int=b.king.current_hp
-	var old_target_hp:=target.current_hp
 	b.resolve_round()
-	check(target.floor_index==3 and b.king.current_hp<old_king_hp and target.current_hp<old_target_hp,"4F exchanges attacks without leaving tower")
+	check(target.floor_index==3 and not target.alive and b.king.alive and b.king.current_hp<=old_king_hp,"defeated intruder cannot act again next round")
 	check(b.enemies.size()==4 and b.manager.get_floor_monsters(3).is_empty(),"no fifth floor or minions in king floor")
 	b=fresh()
 	clear_setup(b)
@@ -282,10 +282,15 @@ func _test_gate_and_prediction() -> void:
 	check(preview==again,"repeated preview deterministic")
 	check(b.king.current_hp==pre_king and old_enemy.current_hp==60 and arrival.floor_index==2 and b.qi==pre_qi,"preview cannot modify actual combat state")
 	check(b.manager.factory.rng.state==pre_rng and b.logs==pre_logs and b.can_act and b.round_number==1,"preview leaves RNG, logs, phase untouched")
-	check(preview.king_hp==pre_king-16,"preview includes regular core attack and one new gate attack")
-	b.resolve_round()
-	check(b.king.current_hp==pre_king-16 and old_enemy.current_hp==39 and arrival.current_hp==4,"new arrival strikes immediately; old unit does not attack twice")
-	check(arrival.floor_index==3 and old_enemy.floor_index==3,"gate survivors remain in palace")
+	check(preview.king_hp==pre_king-39,"preview includes all three core exchanges and each surviving attacker")
+	b.resolve_round(true)
+	check(b.king.current_hp==pre_king-39 and not old_enemy.alive and not arrival.alive,"old and new intruders are defeated by continuous core shockwaves")
+	check(arrival.floor_index==3 and old_enemy.floor_index==3 and b.get_enemies(3).is_empty(),"defeated palace intruders cannot act again")
+	var core_cycles := 0
+	for event in b.replay_frames:
+		if event.kind=="stage" and event.stage.begins_with("妖王迎敌 ·"):
+			core_cycles += 1
+	check(core_cycles==3,"core replay exposes each of three actual exchanges")
 	check(preview.units[arrival.instance_id].hp==arrival.current_hp and preview.units[old_enemy.instance_id].hp==old_enemy.current_hp and preview.king_hp==b.king.current_hp,"preview matches actual gate resolution")
 	b=fresh()
 	clear_setup(b)
@@ -304,3 +309,100 @@ func _test_gate_and_prediction() -> void:
 	for newcomer in b.get_enemies(0):
 		actual.append(newcomer.data.display_name)
 	check(actual==forecast_batch,"next batch announcement exactly matches actual wave")
+
+
+func _test_boss_duel() -> void:
+	var b=fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	var bear:=demon(b,&"black_bear",0)
+	var tiger:=demon(b,&"tiger",1)
+	var boss:=hero(b,5,0)
+	var body:=hero(b,1,1)
+	var preview: Dictionary=b.preview_round()
+	check(b.get_boss()==boss and boss.data.max_hp==170 and boss.attack==20,"boss instance and base stats preserved")
+	check(not b.is_floor_sealed(0) and preview.sealed_floors[0],"forecast predicts a seal without mutating actual floor")
+	check(b.resolve_round(true),"boss round resolves")
+	check(not bear.alive and boss.alive and boss.current_hp<170 and boss.floor_index==1,"boss fights repeatedly until all defenders fall then advances exactly one floor")
+	check(body.current_hp==48 and tiger.current_hp==38,"other floor performs only one normal exchange")
+	check(b.is_floor_sealed(0) and not b.is_floor_sealed(1),"only breached boss floor permanently sealed")
+	check(b.manager.sealed_floors==preview.sealed_floors and b.replay_frames.back().sealed_floors==preview.sealed_floors and not b.replay_frames.front().floors[0].sealed,"preview and replay agree on actual seals")
+	var boss_cycles:=0
+	var seals:=0
+	for event in b.replay_frames:
+		if event.kind=="stage" and event.stage.begins_with("1F 仙人决战 ·"):
+			boss_cycles+=1
+		if event.kind=="stage" and event.stage=="1F 镇塔封印":
+			seals+=1
+	check(boss_cycles>1 and seals==1,"replay contains multiple boss strikes and exactly one breach seal")
+	var candidate: MonsterInstance=b.waiting[0]
+	check(not b.deploy(candidate.instance_id,0) and candidate.floor_index==-1,"sealed floor rejects new deployment")
+	check(not b.deploy(tiger.instance_id,0) and tiger.floor_index==1,"sealed floor rejects cross-floor movement")
+	check(not b.manager.revive(bear,0.5),"sealed floor rejects revival")
+	check(not b.manager.seal_floor(1),"cannot seal an occupied friendly floor")
+	var passer:=hero(b,0,0)
+	b._advance_enemies()
+	check(passer.floor_index==1,"normal hero passes through sealed floor instead of being trapped")
+	b.reset(42)
+	check(not b.is_floor_sealed(0) and not b.is_floor_sealed(1),"new run resets all seals")
+
+	b=fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	var spider:=demon(b,&"spider",1)
+	boss=hero(b,5,1)
+	b.skills.on_hit(spider,boss,1)
+	check(not boss.statuses.get("rooted",false) and boss.statuses.poison==3,"boss immune to web but still vulnerable to poison")
+
+	b=fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	tiger=demon(b,&"tiger",0)
+	tiger.attack_bonus=1000
+	boss=hero(b,5,0)
+	body=hero(b,1,0)
+	b.resolve_round()
+	check(not boss.alive and not b.is_floor_sealed(0) and tiger.alive,"defeating boss preserves defended floor")
+	check(body.alive and body.floor_index==1 and b.outcome.is_empty(),"defeating boss does not auto-clear remaining ordinary enemies")
+
+	b=fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	boss=hero(b,5,0)
+	boss.statuses["rooted"]=true
+	b.resolve_round()
+	check(boss.alive and boss.floor_index==1 and b.is_floor_sealed(0),"empty floor is sealed and boss ignores even a preexisting root")
+
+	b=fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	bear=demon(b,&"black_bear",0)
+	bear.attack_bonus=-bear.data.attack
+	boss=hero(b,5,0)
+	boss.attack_bonus=-boss.data.attack
+	b.resolve_round(true)
+	check(boss.alive and boss.floor_index==0 and bear.alive and not b.is_floor_sealed(0),"bounded zero-damage boss duel does not seal occupied floor")
+	boss_cycles=0
+	for event in b.replay_frames:
+		if event.kind=="stage" and event.stage.begins_with("1F 仙人决战 ·"):
+			boss_cycles+=1
+	check(boss_cycles==Battle.MAX_DUEL_CYCLES,"stalled boss duel uses explicit safety cap")
+
+	b=fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	b.king.attack_bonus=-b.king.data.attack
+	var stuck:=hero(b,0,3)
+	stuck.attack_bonus=-stuck.data.attack
+	b.resolve_round(true)
+	check(stuck.alive and b.king.alive and b.outcome.is_empty(),"zero-damage core duel pauses safely without false defeat or victory")
+
+	b=fresh()
+	clear_setup(b)
+	b.turn.round_number=10
+	boss=hero(b,5,2)
+	b.king.current_hp=1
+	preview=b.preview_round()
+	check(preview.outcome=="lost" and preview.sealed_floors[2] and not b.is_floor_sealed(2),"forecast includes breach seal and lethal final core duel")
+	b.resolve_round(true)
+	check(b.outcome=="lost" and not b.king.alive and b.is_floor_sealed(2),"boss reaches core and loses no extra action after king dies")
