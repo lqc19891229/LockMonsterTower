@@ -1,10 +1,10 @@
 extends Control
-## 回合制原型的交互视图。_process 只刷新显示，不推进战斗。
+## 战斗视图：布阵、精确预演及真实战斗快照的逐事件播放。
 const Data = preload("res://scripts/game_data.gd")
 const Battle = preload("res://scripts/battle.gd")
-const BG = Color("111720")
-const PANEL = Color("1a2430")
-const EDGE = Color("344351")
+const BG = Color("111817")
+const PANEL = Color("1d2825")
+const EDGE = Color("3e514a")
 const TEXT = Color("e8e4da")
 const MUTED = Color("9caabb")
 const GOLD = Color("e5bd81")
@@ -26,6 +26,44 @@ var notice := ""
 var notice_time := 0.0
 var confirm_restart := false
 var prediction: Dictionary = {}
+var selected_hero_id := -1
+var replay_index := -1
+var replay_clock := 0.0
+var replay_speed := 1.0
+var unit_rects: Dictionary = {}
+
+func _replaying() -> bool:
+	return replay_index >= 0
+
+func _frame() -> Dictionary:
+	return game.replay_frames[replay_index] if _replaying() else {}
+
+func _can_act() -> bool:
+	return game.can_act and not _replaying()
+
+func _start_replay() -> void:
+	if not _can_act() or not game.resolve_round(true):
+		return
+	selected_hero_id = -1
+	drag_id = -1
+	dragging = false
+	notice_time = 0.0
+	replay_index = 0
+	replay_clock = 0.0
+	prediction.clear()
+
+func _finish_replay() -> void:
+	replay_index = -1
+	replay_clock = 0.0
+	game.replay_frames.clear()
+	var u: MonsterInstance = game.manager.get_monster(selected_id)
+	if u == null or not u.alive:
+		selected_id = -1
+	_refresh_prediction()
+
+func _frame_duration() -> float:
+	var kind: String = _frame().get("kind","stage")
+	return 0.55 if kind in ["attack","poison","skill","advance"] else 0.32
 
 func _ready() -> void:
 	var system_font := SystemFont.new()
@@ -40,10 +78,19 @@ func _refresh_prediction() -> void:
 	prediction = game.preview_round()
 
 func _predicted(unit: MonsterInstance) -> Dictionary:
+	if _replaying():
+		return {}
 	return prediction.get("units",{}).get(unit.instance_id,{})
 
 func _process(delta: float) -> void:
 	notice_time = maxf(0, notice_time-delta)
+	if _replaying():
+		replay_clock += delta * replay_speed
+		while _replaying() and replay_clock >= _frame_duration():
+			replay_clock -= _frame_duration()
+			replay_index += 1
+			if replay_index >= game.replay_frames.size():
+				_finish_replay()
 	queue_redraw()
 
 func _box(rect: Rect2, color: Color, border: Color = Color.TRANSPARENT) -> void:
@@ -82,22 +129,27 @@ func _draw() -> void:
 		return
 	buttons.clear()
 	unit_hits.clear()
+	unit_rects.clear()
 	_box(Rect2(0,0,1440,900), BG)
 	_header()
 	for f in range(Battle.KING_FLOOR, -1, -1):
 		_draw_floor(f)
-	_inspector()
+	if _replaying():
+		_replay_effect()
+		_replay_inspector()
+	else:
+		_inspector()
 	_roster()
 	if notice_time > 0:
 		_box(Rect2(430,91,570,28),Color("45394c"),VIOLET)
 		_label(Vector2(443,111), notice, 14, TEXT, 542)
-	if game.turn.phase == TurnManager.Phase.REWARD:
+	if not _replaying() and game.turn.phase == TurnManager.Phase.REWARD:
 		_rewards()
-	elif not game.outcome.is_empty():
+	elif not _replaying() and not game.outcome.is_empty():
 		_end_screen()
 	if confirm_restart:
 		_restart_dialog()
-	if dragging and drag_id >= 0 and game.can_act and not confirm_restart:
+	if dragging and drag_id >= 0 and _can_act() and not confirm_restart:
 		var u: MonsterInstance = game.manager.get_monster(drag_id)
 		if u != null and u.alive:
 			var pos := get_local_mouse_position()+Vector2(10,12)
@@ -106,25 +158,52 @@ func _draw() -> void:
 			_label(pos+Vector2(8,38),"容量 %d" % u.data.capacity_cost,12,MUTED)
 
 func _header() -> void:
-	_box(Rect2(0,0,1440,89),Color("18212c"))
-	_box(Rect2(0,87,1440,2),Color("826b51"))
+	var frame := _frame()
+	var displayed_king: MonsterInstance = frame.get("king",game.king)
+	var displayed_round: int = frame.get("round",game.round_number)
+	var displayed_qi: int = frame.get("qi",game.qi)
+	_box(Rect2(0,0,1440,89),Color("202c28"))
+	draw_line(Vector2(0,87),Vector2(1440,87),GOLD.darkened(0.45),2)
 	_label(Vector2(24,34),"锁妖塔",30,GOLD)
-	_label(Vector2(26,62),"万妖之劫 · 回合制",14,MUTED)
-	_label(Vector2(260,30),"第 %02d 回合" % game.round_number,23,TEXT)
-	_label(Vector2(260,61),"入侵批次 %d/%d · %s" % [mini(game.round_number,Battle.MAX_BATCHES),Battle.MAX_BATCHES,"布阵" if game.can_act else "结算"],14,MUTED)
-	_label(Vector2(505,27),"妖王生命 %d/%d" % [game.king.current_hp,game.king.data.max_hp],15,GOLD)
-	_bar(Rect2(505,39,190,11),float(game.king.current_hp)/game.king.data.max_hp,RED)
-	var predicted_hp: int = prediction.get("king_hp", game.king.current_hp)
-	_label(Vector2(505,69),"结算预演：妖王 %d HP" % predicted_hp,13,RED if predicted_hp < game.king.current_hp else MUTED)
-	_label(Vector2(722,27),"妖力 %d / %d" % [game.qi,Battle.MAX_QI],15,VIOLET)
-	_bar(Rect2(722,39,166,11),float(game.qi)/Battle.MAX_QI,VIOLET)
+	_label(Vector2(26,62),"万妖之劫",14,MUTED)
+	_label(Vector2(260,30),"第 %02d 回合" % displayed_round,23,TEXT)
+	_label(Vector2(260,61),"入侵批次 %d/%d · %s" % [mini(displayed_round,Battle.MAX_BATCHES),Battle.MAX_BATCHES,"交锋" if _replaying() else "布阵" if _can_act() else "结算"],14,MUTED)
+	_label(Vector2(505,27),"妖王生命 %d/%d" % [displayed_king.current_hp,displayed_king.data.max_hp],15,GOLD)
+	_bar(Rect2(505,39,190,11),float(displayed_king.current_hp)/displayed_king.data.max_hp,RED)
+	var predicted_hp: int = prediction.get("king_hp", displayed_king.current_hp)
+	_label(Vector2(505,69),frame.get("stage","预演：妖王 %d 生命" % predicted_hp),13,RED if predicted_hp < displayed_king.current_hp else MUTED,190)
+	_label(Vector2(722,27),"妖力 %d / %d" % [displayed_qi,Battle.MAX_QI],15,VIOLET)
+	_bar(Rect2(722,39,166,11),float(displayed_qi)/Battle.MAX_QI,VIOLET)
 	_label(Vector2(722,69),"每回合恢复 %d" % game.regen,13,MUTED)
-	_button(Rect2(923,20,221,46),"结算回合 [Space]","end_turn",game.can_act,true)
-	_button(Rect2(1160,20,255,46),"重新开始 [R]","restart",true)
-	_label(Vector2(24,110),"四层防线 · 勇者每回合最多推进一层",15,MUTED,395)
+	if _replaying():
+		_button(Rect2(923,20,147,46),"速度 ×%d" % int(replay_speed),"replay_speed",true)
+		_button(Rect2(1081,20,334,46),"跳过演出 [Space]","skip_replay",true,true)
+	else:
+		_button(Rect2(923,20,221,46),"开始战斗 [Space]","end_turn",_can_act(),true)
+		_button(Rect2(1160,20,255,46),"重新开始 [R]","restart",true)
+	_label(Vector2(24,110),"妖塔防线 · 生还勇者逐层上行",15,MUTED)
+	_label(Vector2(680,110),"妖阵守关 ↔ 勇者进攻",14,GOLD,290)
 
 func _floor_rect(f: int) -> Rect2:
 	return Rect2(24,ROW_Y+float(Battle.KING_FLOOR-f)*ROW_H,956,ROW_H-6)
+
+func _units_on_floor(f: int, heroes: bool) -> Array[MonsterInstance]:
+	if _replaying():
+		var frame := _frame()
+		var result: Array[MonsterInstance] = []
+		result.assign(frame.floors[f].heroes if heroes else frame.floors[f].defenders)
+		return result
+	if heroes:
+		return game.get_enemies(f)
+	var result: Array[MonsterInstance] = game.manager.get_floor_monsters(f)
+	if f == Battle.KING_FLOOR and game.king.alive:
+		result.append(game.king)
+	return result
+
+func _token_rect(f: int, hero: bool, i: int, count: int) -> Rect2:
+	var width := minf(108.0, 336.0 / float(maxi(1,mini(count,6))) - 4.0)
+	var x := 627.0 + float(i)*(width+4.0) if hero else 595.0-width-float(i)*(width+4.0)
+	return Rect2(x,_floor_rect(f).position.y+31,width,86)
 
 func _floor_at(pos: Vector2) -> int:
 	for f in range(Battle.FLOOR_COUNT):
@@ -136,68 +215,189 @@ func _draw_floor(f: int) -> void:
 	var r := _floor_rect(f)
 	var y := r.position.y
 	var fc := Color(Data.FLOOR_COLORS[f])
-	var defenders: Array[MonsterInstance] = game.manager.get_floor_monsters(f)
-	var heroes: Array[MonsterInstance] = game.get_enemies(f)
+	var defenders := _units_on_floor(f,false)
+	var heroes := _units_on_floor(f,true)
 	var is_core := f == Battle.KING_FLOOR
-	if is_core and game.king.alive:
-		defenders.append(game.king)
-	var bg := Color("302a2b") if is_core else (Color("252b38") if not heroes.is_empty() else Color("19232d"))
-	if r.has_point(get_local_mouse_position()):
+	var bg := Color("302a21") if is_core else (Color("302b2b") if not heroes.is_empty() else Color("1b2925"))
+	if not _replaying() and r.has_point(get_local_mouse_position()):
 		bg = bg.lightened(0.06)
-	_box(r,bg,GOLD if f==selected_floor else EDGE)
-	_box(Rect2(r.position,Vector2(4,r.size.y)),fc)
-	_label(Vector2(39,y+29),"%dF · %s" % [f+1,Data.FLOOR_NAMES[f]],23,fc)
-	_label(Vector2(39,y+54),Data.FLOOR_RULES[f],13,MUTED,193)
-	_label(Vector2(39,y+84),"妖王专属" if is_core else "容量 %d / %d" % [game.manager.used_capacity(f),game.manager.capacity],16,GOLD if is_core else GREEN)
-	_label(Vector2(39,y+108),"勇者 %d" % heroes.size() if is_core else "勇者 %d · 遗骸 %d" % [heroes.size(),game.remains[f]],13,RED if not heroes.is_empty() else MUTED)
-	_box(Rect2(242,y+6,726,122),Color("151c25"))
-	_label(Vector2(252,y+21),"驻守",11,GREEN)
-	_label(Vector2(252,y+36),"前 → 后",10,MUTED)
-	_label(Vector2(252,y+82),"入侵",11,RED)
-	_label(Vector2(252,y+97),"前 → 后",10,MUTED)
-	draw_line(Vector2(244,y+68),Vector2(967,y+68),EDGE,1)
+	_box(r,bg,GOLD if f==selected_floor and not _replaying() else EDGE)
+	_box(Rect2(r.position,Vector2(5,r.size.y)),fc)
+	# 独立中式塔檐与柱梁，以几何图形表现建筑层级。
+	_box(Rect2(30,y+4,944,5),fc.darkened(0.60))
+	draw_line(Vector2(35,y+11),Vector2(968,y+11),fc.darkened(0.38),1)
+	_box(Rect2(229,y+12,9,112),Color("614839"))
+	_box(Rect2(233,y+12,2,112),GOLD.darkened(0.60))
+	_label(Vector2(40,y+36),"%dF · %s" % [f+1,Data.FLOOR_NAMES[f]],23,fc,185)
+	_label(Vector2(40,y+58),Data.FLOOR_RULES[f],13,MUTED,182)
+	var frame := _frame()
+	var used: int = frame.floors[f].used if _replaying() else game.manager.used_capacity(f)
+	var capacity: int = frame.get("capacity",game.manager.capacity)
+	var bones: int = frame.floors[f].remains if _replaying() else game.remains[f]
+	_label(Vector2(40,y+81),"妖王专属" if is_core else "容量 %d / %d" % [used,capacity],14,GOLD if is_core else GREEN)
+	if not is_core:
+		for i in range(capacity):
+			_box(Rect2(40+i*23,y+88,18,7),GREEN if i<used else Color("35443b"),EDGE)
+	_label(Vector2(40,y+115),"勇者 %d" % heroes.size() if is_core else "勇者 %d · 遗骸 %d" % [heroes.size(),bones],13,RED if not heroes.is_empty() else MUTED)
+	_box(Rect2(243,y+12,726,112),Color("141f1c"))
+	_box(Rect2(617,y+12,352,112),Color("282021"))
+	_label(Vector2(253,y+25),"妖阵 · 后 → 前",11,GREEN)
+	_label(Vector2(627,y+25),"勇者 · 前 → 后",11,RED)
+	draw_line(Vector2(611,y+18),Vector2(611,y+119),GOLD.darkened(0.58),1)
+	_center(Rect2(597,y+60,28,27),"×",18,GOLD.darkened(0.22))
+	if defenders.is_empty():
+		_center(Rect2(244,y+34,350,80),"拖入妖怪布防" if not is_core and not _replaying() else "无人驻守",16,MUTED)
+	if heroes.is_empty():
+		_center(Rect2(627,y+34,332,80),"暂无勇者",16,MUTED)
 	for i in range(mini(defenders.size(),6)):
 		var u := defenders[i]
-		var token := Rect2(302+i*108,y+12,102,50)
+		var token := _token_rect(f,false,i,defenders.size())
 		_unit_token(u,token)
 		if not is_core:
-			unit_hits.append({"rect":token,"id":u.instance_id})
+			unit_hits.append({"rect":token,"id":u.instance_id,"hero":false,"floor":f})
 	for i in range(mini(heroes.size(),6)):
 		var h := heroes[i]
-		_unit_token(h,Rect2(302+i*108,y+73,102,49))
+		var token := _token_rect(f,true,i,heroes.size())
+		_unit_token(h,token)
+		unit_hits.append({"rect":token,"id":h.instance_id,"hero":true,"floor":f})
 	if heroes.size()>6:
-		_label(Vector2(251,y+112),"+%d" % (heroes.size()-6),13,RED)
+		_label(Vector2(915,y+25),"+%d" % (heroes.size()-6),12,RED,50)
+	if f < Battle.KING_FLOOR:
+		draw_line(Vector2(964,y-6),Vector2(964,y+8),GOLD.darkened(0.45),2)
+		draw_line(Vector2(958,y+2),Vector2(964,y-5),GOLD.darkened(0.45),2)
+		draw_line(Vector2(970,y+2),Vector2(964,y-5),GOLD.darkened(0.45),2)
 
 func _unit_token(u: MonsterInstance, r: Rect2) -> void:
-	var selected := not u.is_hero and u.instance_id == selected_id
-	_box(r,Color("2f3a32") if selected else Color("202d36"),GOLD if selected else u.data.color.darkened(0.35))
-	_label(r.position+Vector2(5,14),u.data.display_name,12,u.data.color,94)
-	_label(r.position+Vector2(5,29),"HP %d  攻 %d" % [u.current_hp,u.attack],11,TEXT,94)
-	_bar(Rect2(r.position+Vector2(5,34),Vector2(92,4)),float(u.current_hp)/u.data.max_hp,RED if u.is_hero else GREEN)
+	var frame := _frame()
+	var selected := not _replaying() and ((not u.is_hero and u.instance_id == selected_id) or (u.is_hero and u.instance_id == selected_hero_id))
+	var active: bool = frame.get("actor",-1) == u.instance_id or frame.get("target",-1) == u.instance_id
+	var fill := Color("392c2c") if u.is_hero else Color("263a32")
+	if selected or active:
+		fill = fill.lightened(0.16)
+	_box(r,fill,GOLD if selected or active else u.data.color.darkened(0.36))
+	var medallion := r.position+Vector2(r.size.x*0.5,17)
+	draw_circle(medallion,14,u.data.color.darkened(0.63))
+	draw_arc(medallion,14,0,TAU,24,u.data.color,1.2,true)
+	_center(Rect2(medallion-Vector2(13,12),Vector2(26,24)),u.data.glyph,19,u.data.color)
+	if u.armor>0 and r.size.x>=72:
+		_label(r.position+Vector2(4,12),"盾%d" % u.armor,10,VIOLET,30)
+	var name_text: String = u.data.display_name
+	var name_width := r.size.x-6
+	_label(r.position+Vector2(3,42),name_text,11,u.data.color,name_width)
+	var stats := "%d生 %d攻" % [u.current_hp,u.attack]
+	if u.data.attack_count > 1:
+		stats = "%d生 %d×%d" % [u.current_hp,u.attack,u.data.attack_count]
+	_label(r.position+Vector2(3,55),stats,10,TEXT,name_width)
+	_bar(Rect2(r.position+Vector2(3,59),Vector2(name_width,5)),float(u.current_hp)/u.data.max_hp,RED if u.is_hero else GREEN)
 	var result := _predicted(u)
 	var forecast := ""
 	var tint := MUTED
 	if not result.is_empty():
 		if not result.get("alive",true):
-			forecast = "预计阵亡"
-			tint = RED if not u.is_hero else GREEN
+			forecast = "将阵亡"
+			tint = GREEN if u.is_hero else RED
 		else:
-			forecast = "预HP%d" % result.hp
+			forecast = "预%d" % result.hp
 			tint = RED if result.hp < u.current_hp else (GREEN if result.hp > u.current_hp else MUTED)
 			if result.floor != u.floor_index:
 				forecast += " →%dF" % (result.floor+1)
-			elif result.armor > 0:
-				forecast += " 盾%d" % result.armor
 	else:
 		forecast = "盾%d" % u.armor if u.armor>0 else ""
-	if int(u.statuses.get("poison",0))>0 and forecast.length()<10:
+	if u.statuses.get("rooted",false):
+		forecast += " 缚"
+	if int(u.statuses.get("poison",0)) > 0:
 		forecast += " 毒%d" % int(u.statuses.get("poison",0))
-	_label(r.position+Vector2(5,47),forecast,10,tint,94)
+	_label(r.position+Vector2(3,79),forecast,10,tint,name_width)
+	unit_rects[u.instance_id] = r
+
+# 死亡单位已经移除；通过前一帧原位置展示最后一次命中。
+func _replay_position(id: int, previous_only: bool = false) -> Vector2:
+	if not previous_only and unit_rects.has(id):
+		var rect: Rect2 = unit_rects[id]
+		return rect.get_center()
+	if replay_index > 0:
+		var previous: Dictionary = game.replay_frames[replay_index-1]
+		for f in range(Battle.FLOOR_COUNT):
+			for hero in [false,true]:
+				var units: Array = previous.floors[f].heroes if hero else previous.floors[f].defenders
+				for i in range(mini(units.size(),6)):
+					if units[i].instance_id == id:
+						return _token_rect(f,hero,i,units.size()).get_center()
+	return Vector2(-1,-1)
+
+func _replay_effect() -> void:
+	var frame := _frame()
+	var kind: String = frame.kind
+	var actor := _replay_position(frame.actor)
+	var target := _replay_position(frame.target)
+	var progress := clampf(replay_clock / _frame_duration(),0.0,1.0)
+	if kind == "attack" and actor.x>=0 and target.x>=0:
+		draw_line(actor,target,Color(GOLD,0.50*(1.0-progress)),4.0,true)
+		var impact := actor.lerp(target,clampf(progress*3.0,0,1))
+		draw_circle(impact,8.0,Color(GOLD,0.85))
+	if kind == "advance":
+		for f in range(1,Battle.FLOOR_COUNT):
+			for hero in frame.floors[f].heroes:
+				var now := _replay_position(hero.instance_id)
+				var previous := _replay_position(hero.instance_id,true)
+				if now.x>=0 and previous.x>=0 and previous.y>now.y+ROW_H*0.5:
+					draw_line(previous,now,Color(GOLD,0.35),2.0,true)
+					draw_circle(previous.lerp(now,progress),6.0,GOLD)
+					_label(now+Vector2(-12,-42),"↑",19,GOLD)
+	if kind=="skill" and target.x<0:
+		target=actor
+	if target.x>=0 and kind in ["attack","poison","skill"]:
+		var tint := GREEN if kind=="skill" else (VIOLET if kind=="poison" else RED)
+		draw_arc(target,23+progress*18,0,TAU,28,Color(tint,1-progress),3,true)
+		var label := "技能" if kind=="skill" else "-%d" % frame.hp_loss
+		if frame.shield_loss>0:
+			label += " 盾-%d" % frame.shield_loss
+		if frame.target_dead:
+			label += " 阵亡"
+		var pt := target+Vector2(-30,-28-progress*18)
+		_box(Rect2(pt-Vector2(3,16),Vector2(115,22)),Color("161b1a"))
+		_label(pt,label,14,tint,110)
+
+func _replay_inspector() -> void:
+	var frame := _frame()
+	_box(Rect2(995,121,421,554),PANEL,EDGE)
+	_label(Vector2(1010,154),"战斗进行中",24,GOLD)
+	_label(Vector2(1010,186),frame.stage,20,TEXT,391)
+	_label(Vector2(1010,216),frame.message,15,TEXT,391)
+	_bar(Rect2(1010,237,391,9),float(replay_index+1)/game.replay_frames.size(),GOLD)
+	_label(Vector2(1010,267),"事件 %d / %d" % [replay_index+1,game.replay_frames.size()],13,MUTED)
+	_label(Vector2(1010,300),"战斗记录",16,GOLD)
+	var shown := 0
+	for i in range(replay_index,-1,-1):
+		if shown>=12:
+			break
+		var recorded: Dictionary = game.replay_frames[i]
+		_label(Vector2(1010,326+shown*24),recorded.message,13,TEXT if shown==0 else MUTED,391)
+		shown += 1
+	_label(Vector2(1010,649),"布阵已锁定 · 演出结束后继续行动",14,MUTED,391)
 
 func _inspector() -> void:
 	_box(Rect2(995,121,421,554),PANEL,EDGE)
+	var hero: MonsterInstance = null
+	if selected_hero_id>=0:
+		for h in game.get_enemies(selected_floor):
+			if h.instance_id==selected_hero_id:
+				hero=h
+				break
 	var u: MonsterInstance = game.manager.get_monster(selected_id)
-	if u != null and u.alive:
+	if hero != null:
+		_label(Vector2(1010,150),hero.data.display_name,25,hero.data.color)
+		_label(Vector2(1010,174),"勇者 · %dF · 前排优先（特殊能力除外）" % (hero.floor_index+1),14,RED,392)
+		_label(Vector2(1010,202),"生命 %d/%d · 攻击 %d · 护甲 %d" % [hero.current_hp,hero.data.max_hp,hero.attack,hero.armor],14,TEXT)
+		_bar(Rect2(1010,210,391,8),float(hero.current_hp)/hero.data.max_hp,RED)
+		for info in Data.HEROES:
+			if info.id==String(hero.data.monster_id):
+				_label(Vector2(1010,243),info.info,13,TEXT,391)
+		var result := _predicted(hero)
+		var forecast := "预计阵亡" if not result.get("alive",true) else "预计生命 %d · 停留/前往 %dF" % [result.get("hp",hero.current_hp),result.get("floor",hero.floor_index)+1]
+		_label(Vector2(1010,282),forecast,14,GOLD,391)
+		_label(Vector2(1010,332),"选择妖怪后再部署。",13,MUTED)
+	elif u != null and u.alive:
 		_label(Vector2(1010,150),u.data.display_name,25,u.data.color)
 		_label(Vector2(1010,174),"%s · 容量%d · %s" % [u.data.role,u.data.capacity_cost,"候补" if u.floor_index<0 else "%dF" % (u.floor_index+1)],14,MUTED)
 		_label(Vector2(1010,202),"生命 %d/%d · 攻击 %d × %d · 护甲 %d" % [u.current_hp,u.data.max_hp,u.attack,u.data.attack_count,u.armor],14,TEXT,392)
@@ -214,8 +414,8 @@ func _inspector() -> void:
 		if u.floor_index >= 0:
 			formation = game.manager.get_floor_monsters(u.floor_index)
 		var order := formation.find(u)
-		_button(Rect2(1010,310,94,34),"前移 [←]","shift_front",game.can_act and order>0)
-		_button(Rect2(1109,310,94,34),"后移 [→]","shift_back",game.can_act and order>=0 and order<formation.size()-1)
+		_button(Rect2(1010,310,94,34),"前移 [→]","shift_front",game.can_act and order>0)
+		_button(Rect2(1109,310,94,34),"后移 [←]","shift_back",game.can_act and order>=0 and order<formation.size()-1)
 		_button(Rect2(1208,310,94,34),"召回","recall",game.can_act and u.floor_index>=0 and game.waiting.size()<Battle.MAX_WAITING)
 		_button(Rect2(1307,310,94,34),"炼化 +4","recycle",game.can_act and u.floor_index<0)
 	else:
@@ -224,8 +424,8 @@ func _inspector() -> void:
 		_label(Vector2(1010,176),Data.FLOOR_RULES[f],15,MUTED)
 		_label(Vector2(1010,208),"当前敌情",17,RED)
 		var enemy_rows: Dictionary = {}
-		for hero in game.get_enemies(f):
-			enemy_rows[hero.data.display_name] = enemy_rows.get(hero.data.display_name,0)+1
+		for enemy in game.get_enemies(f):
+			enemy_rows[enemy.data.display_name] = enemy_rows.get(enemy.data.display_name,0)+1
 		var y := 233.0
 		if enemy_rows.is_empty():
 			_label(Vector2(1010,y),"暂无入侵勇者",14,MUTED)
@@ -250,9 +450,10 @@ func _inspector() -> void:
 func _roster() -> void:
 	_box(Rect2(0,688,1440,212),Color("17212c"))
 	draw_line(Vector2(0,688),Vector2(1440,688),EDGE,1)
-	_label(Vector2(24,715),"候补妖怪 %d/%d" % [game.waiting.size(),Battle.MAX_WAITING],20,TEXT)
+	var waiting: Array[MonsterInstance] = []
+	waiting.assign(_frame().waiting if _replaying() else game.waiting)
+	_label(Vector2(24,715),"候补妖怪 %d/%d" % [waiting.size(),Battle.MAX_WAITING],20,TEXT)
 	_label(Vector2(240,715),"每回合免费生成1只 · 同种妖怪固定基础属性",14,MUTED)
-	var waiting: Array[MonsterInstance] = game.waiting
 	for i in range(Battle.MAX_WAITING):
 		var r := Rect2(24+i*160,729,150,130)
 		if i>=waiting.size():
@@ -267,12 +468,12 @@ func _roster() -> void:
 		_label(r.position+Vector2(8,67),"生命 %d/%d" % [u.current_hp,u.data.max_hp],13,TEXT)
 		_label(r.position+Vector2(8,89),"攻击 %d × %d" % [u.attack,u.data.attack_count],13,TEXT)
 		_label(r.position+Vector2(8,113),"个体 #%d" % u.instance_id,11,MUTED)
-		unit_hits.append({"rect":r,"id":u.instance_id})
-	_button(Rect2(995,729,421,48),"催生妖怪 · %d妖力 [G]" % game.spawn_cost,"generate",game.can_act and game.qi>=game.spawn_cost and waiting.size()<Battle.MAX_WAITING,true)
+		unit_hits.append({"rect":r,"id":u.instance_id,"hero":false,"floor":-1})
+	_button(Rect2(995,729,421,48),"催生妖怪 · %d妖力 [G]" % game.spawn_cost,"generate",_can_act() and game.qi>=game.spawn_cost and waiting.size()<Battle.MAX_WAITING,true)
 	_label(Vector2(995,804),"点击或拖动妖怪到1–3F，4F仅供妖王。",14,MUTED,421)
 	_label(Vector2(995,828),"1–4 选层 · Space 结算 · ←→ 调整站位",13,MUTED,421)
 	_label(Vector2(995,851),"疾袭 → 勇者先攻 → 妖怪反击 → 推进。",13,MUTED,421)
-	_label(Vector2(24,886),"棋子下方显示本回合预计生命、阵亡和去向（含妖王迎击）；第3、6、9回合可强化防线。",12,MUTED)
+	_label(Vector2(24,886),"站位靠近交锋线为前排；棋子下方显示预演结果。点击勇者可查看敌方技能。",12,MUTED)
 
 func _rewards() -> void:
 	buttons.clear()
@@ -315,6 +516,9 @@ func _show(message: String) -> void:
 	notice_time = 2.5
 
 func _deploy(f: int) -> void:
+	if not _can_act():
+		return
+	selected_hero_id = -1
 	selected_floor = f
 	if f == Battle.KING_FLOOR:
 		_show("妖王殿仅供妖王驻守。")
@@ -331,17 +535,22 @@ func _deploy(f: int) -> void:
 		_show("无法部署：容量不足或非玩家行动阶段。")
 
 func _action(action: String) -> void:
+	if _replaying():
+		if action=="skip_replay":
+			_finish_replay()
+		elif action=="replay_speed":
+			replay_speed=1.0 if replay_speed>=4.0 else replay_speed*2.0
+		return
 	if action.begins_with("upgrade:"):
 		game.choose_upgrade(int(action.get_slice(":",1)))
 		_refresh_prediction()
 		return
 	match action:
 		"end_turn":
-			if game.resolve_round():
-				var u: MonsterInstance = game.manager.get_monster(selected_id)
-				if u == null or not u.alive:
-					selected_id = -1
+			_start_replay()
+			return
 		"generate":
+			selected_hero_id = -1
 			if game.generate():
 				selected_id = game.waiting.back().instance_id
 			else:
@@ -363,6 +572,7 @@ func _action(action: String) -> void:
 			confirm_restart = false
 			selected_id = -1
 			selected_floor = 0
+			selected_hero_id = -1
 			drag_id = -1
 			dragging = false
 			notice_time = 0
@@ -376,14 +586,17 @@ func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton:
 		return
 	if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+		if _replaying():
+			return
 		selected_id = -1
+		selected_hero_id = -1
 		drag_id = -1
 		dragging = false
 		return
 	if event.button_index!=MOUSE_BUTTON_LEFT:
 		return
 	if not event.pressed:
-		if dragging and drag_id>=0 and game.can_act and not confirm_restart:
+		if dragging and drag_id>=0 and _can_act() and not confirm_restart:
 			var f := _floor_at(event.position)
 			if f>=0:
 				selected_id = drag_id
@@ -397,11 +610,22 @@ func _gui_input(event: InputEvent) -> void:
 				_action(button.action)
 			accept_event()
 			return
-	if confirm_restart or not game.can_act:
+	if confirm_restart or not _can_act():
 		return
 	for hit in unit_hits:
 		if hit.rect.has_point(event.position):
+			if hit.hero:
+				selected_id = -1
+				selected_hero_id = hit.id
+				selected_floor = hit.floor
+				drag_id = -1
+				dragging = false
+				accept_event()
+				return
+			selected_hero_id = -1
 			selected_id = hit.id
+			if hit.floor>=0:
+				selected_floor = hit.floor
 			drag_id = selected_id
 			drag_start = event.position
 			dragging = false
@@ -415,6 +639,10 @@ func _gui_input(event: InputEvent) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if _replaying():
+		if event.keycode==KEY_SPACE:
+			_finish_replay()
+		return
 	if confirm_restart:
 		if event.keycode==KEY_ESCAPE:
 			confirm_restart = false
@@ -422,14 +650,16 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.keycode==KEY_R:
 		confirm_restart = true
 		return
-	if not game.can_act:
+	if not _can_act():
 		return
 	match event.keycode:
 		KEY_SPACE: _action("end_turn")
 		KEY_G: _action("generate")
-		KEY_LEFT: _action("shift_front")
-		KEY_RIGHT: _action("shift_back")
-		KEY_ESCAPE: selected_id = -1
+		KEY_LEFT: _action("shift_back")
+		KEY_RIGHT: _action("shift_front")
+		KEY_ESCAPE:
+			selected_id = -1
+			selected_hero_id = -1
 		_:
 			if event.keycode>=KEY_1 and event.keycode<=KEY_4:
 				_deploy(event.keycode-KEY_1)
