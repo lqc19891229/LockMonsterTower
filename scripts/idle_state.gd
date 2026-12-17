@@ -36,16 +36,15 @@ func switch_route() -> bool:
 	route = 1 - route
 	return true
 
+func passive(j: int) -> float:
+	return C.SPIRITS[j].base + 0.5 * buildings[j] + (0.5 if known[1] else 0.0)
+
 func rates() -> Array:
-	var output := [0.0, 0.0, 0.0]
-	for i in jobs.size():
-		var j: int = jobs[i]
-		if j < 3:
-			output[j] += 1.5 if j == C.WORKERS[i][2] else 1.0
-	for j in 2:
-		output[j] *= (1.0 + 0.5 * buildings[j]) * (1.4 if known[1] else 1.0)
-	output[2] *= 1.0 + 0.3 * buildings[3]
-	return output
+	# 无个人效率、职业倍率或偏好。每只在岗小妖固定贡献 1 单位工作量。
+	return [passive(0) + jobs.count(0), passive(1) + jobs.count(1), jobs.count(2)]
+
+func trip_reward() -> int:
+	return C.ROUTES[route][2] + buildings[3]
 
 func price(kind: String, i: int = 0) -> Array:
 	match kind:
@@ -132,7 +131,7 @@ func _produce(seconds: float) -> void:
 	var work: float = progress[route] + rate[2] * seconds
 	var trips := floori((work + 1e-9) / trip[1])
 	progress[route] = maxf(0, work - trips * trip[1])
-	stock[2] += trips * trip[2]
+	stock[2] += trips * trip_reward()
 
 func snapshot(now: float) -> Dictionary:
 	return {"schema":2, "timestamp":now, "stock":stock.duplicate(), "jobs":jobs.duplicate(),

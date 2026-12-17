@@ -12,6 +12,18 @@ func check(ok: bool, context: String) -> void:
 
 func _initialize() -> void:
 	var s = State.new()
+	for i in s.jobs.size():
+		s.assign(i,3)
+	s.advance(20)
+	check(s.stock==[26.0,22.0,0], "无人叠卡时树精石精自动产出，灵能不增加")
+	for i in s.jobs.size():
+		for job in 3:
+			s.assign(i,job)
+			var expected := [0.5,0.5,0]
+			expected[job] += 1
+			check(s.rates()==expected, "不同妖种的劳动贡献一致")
+		s.assign(i,3)
+	s.reset()
 	check(not s.perform("seal"), "不能跳过科技")
 	check(not s.perform("tech",2), "塔级不足")
 	check(not s.switch_route(), "锁定深山")
@@ -20,11 +32,11 @@ func _initialize() -> void:
 	check(not s.perform("tech",0) and s.stock == [8.0,6.0,0], "不能重复扣费")
 	s.advance(8)
 	check(s.known[0] and not s.perform("seal"), "无灵能不能破封")
-	s.advance(4)
-	check(s.stock == [26.0,24.0,3], "采集与寻灵并行")
+	s.advance(10)
+	check(s.stock == [35.0,33.0,3], "采集与寻灵并行")
 	check(s.perform("build",2) and s.jobs.size()==5, "小妖居迎新")
 	check(s.assign(3,2) and s.assign(4,0), "分派新人")
-	s.advance(6)
+	s.advance(9)
 	check(s.perform("seal") and s.stage==1 and s.stock[2]==0, "第一道印")
 	s.advance(24)
 	check(s.perform("tower") and s.tower==2, "升塔")
@@ -34,7 +46,7 @@ func _initialize() -> void:
 	var old = s.progress[0]
 	check(s.switch_route(), "解锁深山")
 	var before = s.stock[2]
-	s.advance(14)
+	s.advance(20)
 	check(s.stock[2]==before+10 and s.progress[0]==old, "深山奖励及独立进度")
 	check(s.perform("seal") and s.stage==2, "第二道印")
 	s.advance(40)
@@ -50,7 +62,7 @@ func _initialize() -> void:
 				check(false,"营建失败")
 				break
 		check(not s.perform("build",i), "建筑等级上限")
-	check(s.jobs.size()==6 and s.rates()[2]>3.0, "引灵灯及小妖居")
+	check(s.jobs.size()==6 and s.trip_reward()==12 and s.rates()[2]==2, "引灵灯及小妖居")
 	var b = State.new()
 	check(b.restore(JSON.parse_string(JSON.stringify(s.snapshot(1000)))) and b.snapshot(1000)==s.snapshot(1000),"终局存读档")
 	var bad = s.snapshot(1000)
@@ -64,7 +76,7 @@ func _initialize() -> void:
 	var path = "user://test_taoyuan_%s.json" % Time.get_ticks_usec()
 	check(store.save(s,path,1000), "保存")
 	var report = store.load_and_settle(b,path,1020)
-	check(report.loaded and b.known[1] and is_equal_approx(report.gained[0],34.8), "离线跨越科技完成")
+	check(report.loaded and b.known[1] and is_equal_approx(report.gained[0],34.0), "离线跨越科技完成")
 	for i in 200:
 		s.advance(0.1)
 	check(is_equal_approx(s.stock[1],b.stock[1]) and s.stock[2]==b.stock[2], "线上离线一致")
