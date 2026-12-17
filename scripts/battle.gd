@@ -1,6 +1,7 @@
 extends RefCounted
 ## 独立离散回合模型：UI 不参与随机、伤害或敌人推进。
 const Data = preload("res://scripts/game_data.gd")
+const Campaign = preload("res://scripts/campaign.gd")
 const FLOOR_COUNT = Data.FLOOR_COUNT
 const KING_FLOOR = Data.KING_FLOOR
 const MAX_BATCHES = 10
@@ -13,6 +14,7 @@ const MIN_RELOCATION_RATE = 1
 const MAX_DUEL_CYCLES = 32
 const BOSS_KIND = 5
 
+var campaign := Campaign.new()
 var manager := MonsterManager.new()
 var turn := TurnManager.new()
 var skills := SkillExecutor.new()
@@ -46,7 +48,8 @@ var can_act: bool:
 	get:
 		return turn.phase == TurnManager.Phase.PLAYER_ACTION and outcome.is_empty()
 
-func reset(seed_value: int = -1, protector_template: MonsterData = Data.BULL_PROTECTOR) -> void:
+func reset(seed_value: int = -1, protector_template: MonsterData = Data.BULL_PROTECTOR, use_campaign: bool = false) -> void:
+	campaign.reset(use_campaign)
 	manager.reset(Data.CATALOG, seed_value)
 	turn.reset()
 	enemies = [[], [], [], []]
@@ -72,8 +75,8 @@ func reset(seed_value: int = -1, protector_template: MonsterData = Data.BULL_PRO
 	template.glyph = "王"
 	template.color = Color("e6b67c")
 	template.role = &"核心"
-	template.max_hp = 240
-	template.attack = 24
+	template.max_hp = Campaign.KING_HP[0] if campaign.enabled else 240
+	template.attack = Campaign.KING_ATK[0] if campaign.enabled else 24
 	king = manager.factory.create(template, manager.allocate_id())
 	king.floor_index = KING_FLOOR
 	# 保证初始具备攻防选择，再由每回合免费生成补齐候补。
@@ -83,7 +86,7 @@ func reset(seed_value: int = -1, protector_template: MonsterData = Data.BULL_PRO
 	var protector := manager.install_protector(protector_template)
 	if protector!=null:
 		_note("护法%s入塔。部署后可指挥同层妖怪。" % protector.data.display_name)
-	_note("妖王苏醒。部署小妖，然后点击结算回合。")
+	_note("妖王尚在沉眠。发展妖村，供奉灵物，直至破封。" if campaign.enabled else "妖王苏醒。部署小妖，然后点击结算回合。")
 	_begin_round()
 
 func _note(message: String) -> void:
@@ -128,16 +131,22 @@ func _begin_round() -> void:
 		for hero in get_enemies(f):
 			skills.reset_round(hero)
 	skills.reset_round(king)
-	qi = mini(MAX_QI, qi + regen)
-	var free_unit := manager.generate()
+	var village_qi := campaign.collect() if campaign.enabled else 0
+	qi = mini(MAX_QI, qi + regen + village_qi)
+	var free_unit := manager.generate() if not campaign.enabled or campaign.food >= 1 else null
 	if free_unit != null:
+		if campaign.enabled:
+			campaign.food -= 1
 		spawned += 1
-		_note("第%d回合 · 免费生成 %s" % [round_number, free_unit.data.display_name])
+		_note(("第%d波 · 妖村送来 %s" if campaign.enabled else "第%d回合 · 免费生成 %s") % [round_number, free_unit.data.display_name])
 	else:
 		_note("候补已满，本回合免费生成跳过。")
-	if round_number <= MAX_BATCHES:
+	if campaign.enabled:
+		if not campaign.ritual:
+			_spawn_campaign_batch()
+	elif round_number <= MAX_BATCHES:
 		_spawn_batch()
-	if round_number == MAX_BATCHES-1:
+	if not campaign.enabled and round_number == MAX_BATCHES-1:
 		_note("封塔预兆：镇塔仙人将在下一批登塔，提前加固防线！")
 	turn.set_phase(TurnManager.Phase.PLAYER_ACTION)
 
@@ -174,6 +183,10 @@ func _build_enemy_plan() -> void:
 
 ## 公告严格来自既定入侵计划。返回副本避免 UI 修改未来批次。
 func get_next_batch_info() -> Dictionary:
+	if campaign.enabled:
+		if campaign.ritual:
+			return {}
+		return _campaign_batch_info(round_number + 1)
 	if round_number >= MAX_BATCHES:
 		return {}
 	var result: Dictionary = formation_plan[round_number].duplicate(true)
@@ -183,6 +196,9 @@ func get_next_batch_info() -> Dictionary:
 
 func get_next_batch_names() -> Array[String]:
 	var result: Array[String] = []
+	if campaign.enabled:
+		result.assign(get_next_batch_info().get("names",[]))
+		return result
 	if round_number < MAX_BATCHES:
 		for kind in enemy_plan[round_number]:
 			result.append(Data.HEROES[kind].name)
@@ -192,6 +208,26 @@ func _spawn_batch() -> void:
 	for kind in enemy_plan[round_number-1]:
 		spawn_hero(kind)
 	_note("第%d批 · %s进入山门。" % [round_number,formation_plan[round_number-1].name])
+
+## 复苏阶决定编队强度；同阶下一波预告固定，供奉后立即重新预告。
+func _campaign_batch_info(batch: int) -> Dictionary:
+	var pressure := mini(3, campaign.stage + int((batch-1)/5.0))
+	var index := (batch-1) % 4 if pressure < 2 else 4 + (batch-1) % 6
+	var formation: Dictionary = Data.HERO_FORMATIONS[index].duplicate(true)
+	if pressure == 3 and batch % 3 == 0:
+		formation.kinds.append(0)
+	var names: Array[String] = []
+	for kind in formation.kinds:
+		names.append(Data.HEROES[kind].name)
+	formation["batch"] = batch
+	formation["names"] = names
+	return formation
+
+func _spawn_campaign_batch() -> void:
+	var formation := _campaign_batch_info(round_number)
+	for kind in formation.kinds:
+		spawn_hero(kind)
+	_note("第%d波 · %s进入山门。" % [round_number, formation.name])
 
 func spawn_hero(kind: int) -> MonsterInstance:
 	if kind < 0 or kind >= Data.HEROES.size():
@@ -205,6 +241,9 @@ func spawn_hero(kind: int) -> MonsterInstance:
 	template.role = StringName(info.name)
 	template.max_hp = info.hp
 	template.attack = info.atk
+	if campaign.enabled:
+		template.max_hp = roundi(info.hp * (1.0 + campaign.stage*0.1))
+		template.attack = maxi(1, roundi(info.atk * (1.0 + campaign.stage*0.05)))
 	var hero := manager.factory.create(template, manager.allocate_id(), true)
 	hero.floor_index = 0
 	enemies[0].append(hero)
@@ -214,17 +253,73 @@ func spawn_hero(kind: int) -> MonsterInstance:
 	return hero
 
 func generate() -> bool:
-	if not can_act or qi < spawn_cost:
+	if not can_act or qi < spawn_cost or (campaign.enabled and campaign.food < Campaign.RECRUIT_FOOD):
 		return false
 	var unit := manager.generate()
 	if unit == null:
 		return false
 	qi -= spawn_cost
+	if campaign.enabled:
+		campaign.food -= Campaign.RECRUIT_FOOD
 	spawned += 1
 	_note("催生 %s，消耗%d妖力。" % [unit.data.display_name, spawn_cost])
 	return true
 
 ## 候补初次布防免费；战场中调防或召回按个体容量收费，避免无代价跟随勇者。
+func upgrade_village(id: String) -> bool:
+	if not can_act or not campaign.upgrade(id):
+		return false
+	_note("妖村建筑升至%d级。" % campaign.buildings[id])
+	return true
+
+func offer_king() -> bool:
+	if not can_act:
+		return false
+	var paid := campaign.offer(qi)
+	if paid < 0:
+		return false
+	qi -= paid
+	var old_max := king.data.max_hp
+	# 每次替换模板，已记录的战斗快照不会被后续供奉改写。
+	king.data = king.data.duplicate()
+	king.data.max_hp = Campaign.KING_HP[campaign.stage]
+	king.data.attack = Campaign.KING_ATK[campaign.stage]
+	king.heal(king.data.max_hp-old_max+20)
+	_note("妖王进入%s阶段，天庭警戒提高！" % Campaign.STAGES[campaign.stage])
+	return true
+
+func choose_cultivation(id: String) -> bool:
+	if not can_act or not campaign.can_choose_path(id):
+		return false
+	campaign.path = id
+	_note("妖王选定修炼方向。")
+	return true
+
+func can_invoke() -> bool:
+	return can_act and campaign.enabled and campaign.stage >= 1 and not campaign.spell_queued and qi >= Campaign.SPELL_COST
+
+func invoke() -> bool:
+	if not can_invoke():
+		return false
+	qi -= Campaign.SPELL_COST
+	campaign.spell_queued = true
+	_note("妖王神通已准备，本波交锋开始时发动。")
+	return true
+
+func can_start_ritual() -> bool:
+	return can_act and campaign.enabled and campaign.stage == 3 and not campaign.ritual and not campaign.path.is_empty()
+
+func start_ritual() -> bool:
+	if not can_start_ritual():
+		return false
+	campaign.ritual = true
+	spawn_hero(BOSS_KIND)
+	_note("破封仪式开始！击败镇塔仙人与残余敌人方能破封。")
+	return true
+
+func _victory_ready() -> bool:
+	return (campaign.ritual if campaign.enabled else round_number >= MAX_BATCHES) and enemy_count() == 0
+
 func relocation_cost(unit: MonsterInstance) -> int:
 	if unit == null or unit.floor_index < 0:
 		return 0
@@ -310,6 +405,7 @@ func _record_replay(message: String, kind: String = "stage", actor: MonsterInsta
 		"hp_loss":hp_loss, "shield_loss":shield_loss, "target_dead":target != null and not target.alive,
 		"floors":floor_views, "waiting":_copy_units(waiting), "king":king.copy_state(), "qi":qi,
 		"kills":kills, "breakthroughs":breakthroughs, "sealed_floors":manager.sealed_floors.duplicate(),
+		"campaign":campaign.snapshot(),
 		"protector":manager.get_protector().copy_state() if manager.get_protector()!=null else null})
 
 func _stage_replay(stage: String, message: String) -> void:
@@ -327,9 +423,12 @@ func resolve_round(capture_replay: bool = false) -> bool:
 	_capture_replay = false
 	if not outcome.is_empty():
 		return true
-	if round_number >= MAX_BATCHES and enemy_count() == 0:
+	if _victory_ready():
 		_finish("won")
-	elif round_number in [3, 6, 9]:
+	elif (campaign.enabled and round_number % 3 == 0 and not campaign.ritual) or (not campaign.enabled and round_number in [3, 6, 9]):
+		if campaign.enabled:
+			campaign.relic += 1
+			_note("守塔里程碑：获得破封灵物×1。")
 		_prepare_rewards()
 	else:
 		_next_round()
@@ -428,8 +527,32 @@ func _boss_floor_clash(f: int) -> void:
 	_note("%dF 连战达到保护上限；首领未突破，不封印。" % (f+1))
 
 ## 真实战斗和预演共用同一条结算路径；不负责新回合生成或奖励抽取。
+func _campaign_blessings() -> void:
+	if not campaign.enabled:
+		return
+	for f in range(KING_FLOOR):
+		var allies := _defenders(f)
+		if allies.is_empty():
+			continue
+		var front: MonsterInstance = allies.front()
+		if campaign.path == "body":
+			skills.grant_armor(front, 2*campaign.stage, 24, allies)
+		if campaign.path == "soul" and f == Data.SOUL_FLOOR:
+			front.heal(4*campaign.stage)
+		if campaign.spell_queued:
+			skills.grant_armor(front, 6+2*campaign.stage, 24, allies)
+	if campaign.path == "magic":
+		for hero in get_enemies(0):
+			_raw_damage(king, hero, 2*campaign.stage, 0, true)
+			_record_replay("通天妖术：山门敌人受创。", "skill", king, hero)
+	if campaign.spell_queued:
+		king.heal(12+8*campaign.stage)
+		campaign.spell_queued = false
+		_stage_replay("妖王神通", "护佑各层前排并恢复妖王生命。")
+
 func _resolve_current_round() -> void:
 	turn.set_phase(TurnManager.Phase.COMBAT)
+	_campaign_blessings()
 	var boss := get_boss()
 	var boss_floor := boss.floor_index if boss != null and boss.floor_index < KING_FLOOR else -1
 	_stage_replay("护体与治疗", "回合开始技能触发。")
@@ -483,6 +606,7 @@ func preview_round() -> Dictionary:
 	simulation.turn.round_number = turn.round_number
 	simulation.turn.set_phase(TurnManager.Phase.PLAYER_ACTION)
 	simulation.qi = qi
+	simulation.campaign = campaign.copy_state()
 	simulation.kills = kills
 	simulation.entered = entered
 	simulation.breakthroughs = breakthroughs
@@ -502,7 +626,7 @@ func preview_round() -> Dictionary:
 			simulation.enemies[f].append(copy)
 			tracked[copy.instance_id] = copy
 	simulation._resolve_current_round()
-	if simulation.outcome.is_empty() and round_number >= MAX_BATCHES and simulation.enemy_count() == 0:
+	if simulation.outcome.is_empty() and simulation._victory_ready():
 		simulation.outcome = "won"
 	var results: Dictionary = {}
 	for id in tracked:
@@ -519,7 +643,7 @@ func preview_round() -> Dictionary:
 func effective_attack(unit: MonsterInstance) -> int:
 	if unit.is_hero or unit==king:
 		return unit.attack
-	return unit.attack + manager.path_level(unit.floor_index,"attack")*2 + skills.armor_attack_bonus(unit)
+	return unit.attack + manager.path_level(unit.floor_index,"attack")*2 + skills.armor_attack_bonus(unit) + (campaign.stage if campaign.enabled and campaign.path == "blood" and unit.floor_index >= 0 else 0)
 
 func _act_defender(unit: MonsterInstance, f: int) -> void:
 	var targets := get_enemies(f)
@@ -611,6 +735,7 @@ func _raw_damage(attacker: MonsterInstance, target: MonsterInstance, amount: int
 		target.death_processed = true
 		if target.is_hero:
 			kills += 1
+			campaign.on_kill(target.data.monster_id in [&"body", &"monk", &"boss"])
 			qi = mini(MAX_QI, qi+4)
 			if attacker != null:
 				skills.on_kill(attacker,target,_defenders(attacker.floor_index))
@@ -729,4 +854,4 @@ func choose_upgrade(index: int) -> bool:
 func _finish(result: String) -> void:
 	outcome = result
 	turn.set_phase(TurnManager.Phase.FINISHED)
-	_note("妖王陨落。" if result == "lost" else "十批勇者全部击败，四层封印破除！")
+	_note("妖王陨落。" if result == "lost" else ("破封仪式完成，妖王重获自由！" if campaign.enabled else "十批勇者全部击败，四层封印破除！"))

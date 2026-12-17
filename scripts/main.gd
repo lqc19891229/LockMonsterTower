@@ -14,6 +14,12 @@ const VIOLET = Color("bc9cde")
 const ROW_Y = 121.0
 const ROW_H = 140.0
 var game = Battle.new()
+# 默认进入新战役。旧版测试仍可初始化经典模式。
+var campaign_mode := true
+var village_open := false
+var auto_paused := false
+var preparation_left := 25.0
+const PREPARATION_TIME = 18.0
 var font: Font
 var selected_floor := 0
 var reward_floor := 0
@@ -40,7 +46,7 @@ func _frame() -> Dictionary:
 	return game.replay_frames[replay_index] if _replaying() else {}
 
 func _can_act() -> bool:
-	return game.can_act and not _replaying()
+	return game.can_act and not _replaying() and not village_open and not confirm_restart
 
 func _start_replay() -> void:
 	if not _can_act() or not game.resolve_round(true):
@@ -56,6 +62,7 @@ func _start_replay() -> void:
 func _finish_replay() -> void:
 	replay_index = -1
 	replay_clock = 0.0
+	preparation_left = PREPARATION_TIME
 	game.replay_frames.clear()
 	if game.turn.phase==TurnManager.Phase.REWARD:
 		reward_floor=-1
@@ -77,7 +84,7 @@ func _ready() -> void:
 	system_font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Zen Hei", "Arial Unicode MS", "Arial"])
 	system_font.allow_system_fallback = true
 	font = system_font
-	game.reset()
+	game.reset(-1, Data.BULL_PROTECTOR, campaign_mode)
 	_refresh_prediction()
 	queue_redraw()
 
@@ -98,6 +105,10 @@ func _process(delta: float) -> void:
 			replay_index += 1
 			if replay_index >= game.replay_frames.size():
 				_finish_replay()
+	elif game.campaign.enabled and _can_act() and not auto_paused and drag_id < 0:
+		preparation_left = maxf(0.0, preparation_left-delta)
+		if preparation_left <= 0:
+			_start_replay()
 	queue_redraw()
 
 func _box(rect: Rect2, color: Color, border: Color = Color.TRANSPARENT) -> void:
@@ -106,7 +117,7 @@ func _box(rect: Rect2, color: Color, border: Color = Color.TRANSPARENT) -> void:
 		draw_rect(rect, border, false, 1.0)
 
 func _label(pos: Vector2, value: String, px: int = 16, color: Color = TEXT, max_width: float = -1.0) -> void:
-	var output := value
+	var output := value.replace("妖力","灵气") if game.campaign.enabled else value
 	if max_width > 0.0 and font.get_string_size(output, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > max_width:
 		while output.length() > 0 and font.get_string_size(output + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > max_width:
 			output = output.left(output.length()-1)
@@ -154,6 +165,8 @@ func _draw() -> void:
 		_rewards()
 	elif not _replaying() and not game.outcome.is_empty():
 		_end_screen()
+	if village_open and not _replaying() and game.can_act:
+		_village_panel()
 	if confirm_restart:
 		_restart_dialog()
 	if dragging and drag_id >= 0 and _can_act() and not confirm_restart:
@@ -177,31 +190,46 @@ func _header() -> void:
 	if protector!=null:
 		subtitle = "护法：%s · %s" % [protector.data.display_name,"阵亡" if not protector.alive else ("候补" if protector.floor_index<0 else "%dF" % (protector.floor_index+1))]
 	_label(Vector2(26,62),subtitle,14,GOLD if protector!=null and protector.alive else MUTED,226)
-	_label(Vector2(260,30),"第 %02d 回合" % displayed_round,23,TEXT)
-	_label(Vector2(260,61),"入侵批次 %d/%d · %s" % [mini(displayed_round,Battle.MAX_BATCHES),Battle.MAX_BATCHES,"交锋" if _replaying() else "布阵" if _can_act() else "结算"],14,MUTED)
+	_label(Vector2(260,30),"第 %02d 波" % displayed_round if game.campaign.enabled else "第 %02d 回合" % displayed_round,23,TEXT)
+	if game.campaign.enabled:
+		var campaign_view: Dictionary = frame.get("campaign",game.campaign.snapshot())
+		_label(Vector2(260,61),"破封仪式" if campaign_view.ritual else "%s · 复苏 %d%%" % [Battle.Campaign.STAGES[campaign_view.stage],Battle.Campaign.PROGRESS[campaign_view.stage]],14,GOLD,235)
+	else:
+		_label(Vector2(260,61),"入侵批次 %d/%d · %s" % [mini(displayed_round,Battle.MAX_BATCHES),Battle.MAX_BATCHES,"交锋" if _replaying() else "布阵" if _can_act() else "结算"],14,MUTED)
 	_label(Vector2(505,27),"妖王生命 %d/%d" % [displayed_king.current_hp,displayed_king.data.max_hp],15,GOLD)
 	_bar(Rect2(505,39,190,11),float(displayed_king.current_hp)/displayed_king.data.max_hp,RED)
 	var predicted_hp: int = prediction.get("king_hp", displayed_king.current_hp)
 	_label(Vector2(505,69),frame.get("stage","预演：妖王 %d 生命" % predicted_hp),13,RED if predicted_hp < displayed_king.current_hp else MUTED,190)
-	_label(Vector2(722,27),"妖力 %d / %d" % [displayed_qi,Battle.MAX_QI],15,VIOLET)
+	_label(Vector2(722,27),("灵气" if game.campaign.enabled else "妖力")+" %d / %d" % [displayed_qi,Battle.MAX_QI],15,VIOLET)
 	_bar(Rect2(722,39,166,11),float(displayed_qi)/Battle.MAX_QI,VIOLET)
-	_label(Vector2(722,69),"每回合恢复 %d" % game.regen,13,MUTED)
+	_label(Vector2(722,69),"每波生产 %d" % (game.regen+game.campaign.production("spring")) if game.campaign.enabled else "每回合恢复 %d" % game.regen,13,MUTED)
 	if _replaying():
 		_button(Rect2(923,20,147,46),"速度 ×%d" % int(replay_speed),"replay_speed",true)
 		_button(Rect2(1081,20,334,46),"跳过演出 [Space]","skip_replay",true,true)
 	else:
-		_button(Rect2(923,20,221,46),"开始战斗 [Space]","end_turn",_can_act(),true)
-		_button(Rect2(1160,20,255,46),"重新开始 [R]","restart",true)
+		if game.campaign.enabled:
+			_button(Rect2(923,20,200,46),"迎敌 · %ds [Space]" % ceili(preparation_left),"end_turn",_can_act(),true)
+			_button(Rect2(1133,20,130,46),"继续计时" if auto_paused else "暂停计时","pause_auto",_can_act())
+			_button(Rect2(1273,20,142,46),"重开 [R]","restart",true)
+		else:
+			_button(Rect2(923,20,221,46),"开始战斗 [Space]","end_turn",_can_act(),true)
+			_button(Rect2(1160,20,255,46),"重新开始 [R]","restart",true)
 	var boss := _displayed_boss()
 	var phase_text := "妖塔防线 · 生还勇者逐层上行"
 	if boss != null:
 		phase_text = "镇塔仙人 · %dF · 生命 %d/%d" % [boss.floor_index+1,boss.current_hp,boss.data.max_hp]
+	elif game.campaign.enabled:
+		phase_text = "目标：供奉妖王并完成破封仪式"
 	elif displayed_round == Battle.MAX_BATCHES-1:
 		phase_text = "封塔预兆 · 镇塔仙人下一批降临"
 	elif displayed_round >= Battle.MAX_BATCHES:
 		phase_text = "末批勇者 · 清除残余入侵者"
 	_label(Vector2(24,110),phase_text,15,GOLD if boss!=null or displayed_round>=Battle.MAX_BATCHES-1 else MUTED,400)
-	_label(Vector2(680,110),"妖阵守关 ↔ 勇者进攻",14,GOLD,290)
+	if game.campaign.enabled:
+		var cv: Dictionary = frame.get("campaign",game.campaign.snapshot())
+		_label(Vector2(680,110),"妖晶 %d   血食 %d   魂魄 %d   灵物 %d" % [cv.crystal,cv.food,cv.soul,cv.relic],13,GOLD,310)
+	else:
+		_label(Vector2(680,110),"妖阵守关 ↔ 勇者进攻",14,GOLD,290)
 
 func _displayed_boss() -> MonsterInstance:
 	if _replaying():
@@ -226,6 +254,10 @@ func _displayed_attack(unit: MonsterInstance) -> int:
 		var state := _displayed_upgrade(unit.floor_index)
 		if state.path=="attack" and not _displayed_sealed(unit.floor_index):
 			bonus += state.level*2
+	if game.campaign.enabled and not unit.is_hero and unit.floor_index>=0 and unit.floor_index<Battle.KING_FLOOR:
+		var cv: Dictionary = _frame().get("campaign",{})
+		if cv.get("path","")=="blood":
+			bonus += int(cv.get("stage",0))
 	return unit.attack+bonus
 
 func _visible_units(units: Array, heroes: bool) -> Array:
@@ -581,11 +613,71 @@ func _roster() -> void:
 		_label(r.position+Vector2(8,89),"攻击 %d × %d" % [u.attack,u.data.attack_count],13,TEXT)
 		_label(r.position+Vector2(8,113),"唯一护法 · 不可炼化" if u.data.is_protector else "个体 #%d" % u.instance_id,11,GOLD if u.data.is_protector else MUTED,134)
 		unit_hits.append({"rect":r,"id":u.instance_id,"hero":false,"floor":-1})
-	_button(Rect2(995,729,421,48),"催生妖怪 · %d妖力 [G]" % game.spawn_cost,"generate",_can_act() and game.qi>=game.spawn_cost and waiting.size()<Battle.MAX_WAITING,true)
-	_label(Vector2(995,804),"1–3F 部署免费 · 调防/召回 %d妖力/容量。" % game.relocation_rate,14,MUTED,421)
-	_label(Vector2(995,828),"1–4 选层 · Space 结算 · ←→ 调整站位",13,MUTED,421)
-	_label(Vector2(995,851),"疾袭 → 勇者先攻 → 妖怪反击 → 推进。",13,MUTED,421)
+	if game.campaign.enabled:
+		_button(Rect2(995,729,421,43),"招募 · %d灵气 / %d血食 [G]" % [game.spawn_cost,Battle.Campaign.RECRUIT_FOOD],"generate",_can_act() and game.qi>=game.spawn_cost and game.campaign.food>=Battle.Campaign.RECRUIT_FOOD and waiting.size()<Battle.MAX_WAITING,true)
+		_button(Rect2(995,780,421,43),"妖村经营 / 妖王封印殿 [V]","open_village",_can_act(),true)
+		_label(Vector2(995,851),"自动迎战 · V 管理资源 · 暂停可自由布阵",13,MUTED,421)
+	else:
+		_button(Rect2(995,729,421,48),"催生妖怪 · %d妖力 [G]" % game.spawn_cost,"generate",_can_act() and game.qi>=game.spawn_cost and waiting.size()<Battle.MAX_WAITING,true)
+		_label(Vector2(995,804),"1–3F 部署免费 · 调防/召回 %d妖力/容量。" % game.relocation_rate,14,MUTED,421)
+		_label(Vector2(995,828),"1–4 选层 · Space 结算 · ←→ 调整站位",13,MUTED,421)
+		_label(Vector2(995,851),"疾袭 → 勇者先攻 → 妖怪反击 → 推进。",13,MUTED,421)
 	_label(Vector2(24,886),"站位靠近交锋线为前排；棋子下方显示预演结果。点击勇者可查看敌方技能。",12,MUTED)
+
+func _village_panel() -> void:
+	buttons.clear()
+	unit_hits.clear()
+	var c = game.campaign
+	_box(Rect2(0,0,1440,900),Color(0.04,0.06,0.08,0.88))
+	_box(Rect2(115,75,1210,750),PANEL,GOLD)
+	_label(Vector2(145,119),"妖村 · 封印殿",30,GOLD)
+	_label(Vector2(145,152),"布阵计时已暂停。分配资源，帮助妖王破封。",16,MUTED)
+	_button(Rect2(1125,94,173,45),"返回战场 [V]","close_village",true)
+	var values := ["灵气 %d" % game.qi, "妖晶 %d" % c.crystal, "血食 %d" % c.food, "魂魄 %d" % c.soul, "破封灵物 %d" % c.relic]
+	for i in range(values.size()):
+		var box := Rect2(145+i*233,175,221,43)
+		_box(box,Color("293a32"),EDGE)
+		_center(box,values[i],17,GOLD)
+	_box(Rect2(145,238,555,349),Color("242a2a"),EDGE)
+	_label(Vector2(165,270),"妖王复苏 · %s" % Battle.Campaign.STAGES[c.stage],23,GOLD)
+	_label(Vector2(165,299),"生命 %d/%d · 攻击 %d · 天庭警戒 %d/3" % [game.king.current_hp,game.king.data.max_hp,game.king.attack,c.stage],15,TEXT)
+	_bar(Rect2(165,313,514,13),float(Battle.Campaign.PROGRESS[c.stage])/100.0,VIOLET)
+	for i in range(4):
+		_center(Rect2(165+i*129,334,126,30),Battle.Campaign.STAGES[i],14,GOLD if i<=c.stage else MUTED)
+	if c.stage < 3:
+		var cost: Dictionary = Battle.Campaign.OFFERINGS[c.stage]
+		_label(Vector2(165,400),"下一阶段：%s" % Battle.Campaign.STAGES[c.stage+1],20,TEXT)
+		_label(Vector2(165,430),"灵气 %d · 妖晶 %d · 魂魄 %d · 灵物 %d" % [cost.qi,cost.crystal,cost.soul,cost.relic],16,MUTED)
+		_label(Vector2(165,458),"恢复生命与攻击；下一波敌军将增强。",15,RED)
+		_button(Rect2(165,476,514,44),"供奉灵物 · 恢复修为","offer",c.can_offer(game.qi),true)
+	else:
+		_label(Vector2(165,400),"修为已恢复 · 等待最终破封",20,GOLD)
+		_label(Vector2(165,430),"仪式将立即召来镇塔仙人，击败全体残敌即胜利。",14,RED,514)
+		_button(Rect2(165,476,514,44),"仪式进行中" if c.ritual else "开启破封仪式","ritual",game.can_start_ritual(),true)
+	_label(Vector2(165,550),"神通：前排护甲 / 妖王治疗",14,MUTED)
+	_button(Rect2(483,531,196,39),"已准备" if c.spell_queued else "神通 · 8灵气","invoke",game.can_invoke())
+	_box(Rect2(722,238,573,349),Color("242a2a"),EDGE)
+	_label(Vector2(742,270),"妖村生产",23,GOLD)
+	_label(Vector2(742,298),"每波开始采集资源；每3波守塔获得1破封灵物。",14,MUTED)
+	for i in range(Battle.Campaign.BUILDINGS.size()):
+		var building: Dictionary = Battle.Campaign.BUILDINGS[i]
+		var y := 318+i*77
+		_box(Rect2(742,y,532,67),Color("293a32"),EDGE)
+		_label(Vector2(755,y+25),"%s · Lv.%d" % [building.name,c.buildings[building.id]],18,TEXT)
+		_label(Vector2(755,y+50),"每波 +%d %s" % [c.production(building.id),building.output],14,MUTED)
+		_button(Rect2(1082,y+15,177,37),"已满级" if c.buildings[building.id]>=3 else "升级 · %d妖晶" % c.upgrade_cost(building.id),"build:"+building.id,c.can_upgrade(building.id))
+	_label(Vector2(742,568),"击败勇者获得魂魄、妖晶与灵气；招募消耗血食。",13,MUTED)
+	_label(Vector2(145,625),"修炼方向 · 苏醒后选择一种，本局锁定",22,GOLD)
+	for i in range(Battle.Campaign.PATHS.size()):
+		var option: Dictionary = Battle.Campaign.PATHS[i]
+		var x := 145+i*289
+		_box(Rect2(x,645,277,143),Color("34402e") if c.path==option.id else Color("26332f"),GOLD if c.path==option.id else EDGE)
+		_label(Vector2(x+13,674),option.name,20,GOLD)
+		var effect_lines: PackedStringArray = option.effect.split("；")
+		_label(Vector2(x+13,700),effect_lines[0],13,TEXT,251)
+		if effect_lines.size()>1:
+			_label(Vector2(x+13,718),effect_lines[1],13,TEXT,251)
+		_button(Rect2(x+13,735,251,38),"已选定" if c.path==option.id else "选择功法","path:"+option.id,c.can_choose_path(option.id),true)
 
 func _rewards() -> void:
 	buttons.clear()
@@ -640,7 +732,7 @@ func _end_screen() -> void:
 	_box(Rect2(0,0,1440,900),Color(0.04,0.06,0.08,0.8))
 	_box(Rect2(420,250,600,360),PANEL,GOLD)
 	var won: bool = game.outcome=="won"
-	_center(Rect2(420,275,600,68),"四层封印破除" if won else "妖王陨落",37,GOLD if won else RED)
+	_center(Rect2(420,275,600,68),("妖王破封 · 重获自由" if game.campaign.enabled else "四层封印破除") if won else "妖王陨落",37,GOLD if won else RED)
 	_center(Rect2(420,356,600,45),"回合 %d / 击败勇者 %d" % [game.round_number,game.kills],22,TEXT)
 	_center(Rect2(420,408,600,43),"生成妖怪 %d · 突入4F %d" % [game.spawned,game.breakthroughs],17,MUTED)
 	_button(Rect2(560,500,320,56),"再启妖塔","reset_now",true,true)
@@ -691,6 +783,27 @@ func _action(action: String) -> void:
 		elif action=="replay_speed":
 			replay_speed=1.0 if replay_speed>=4.0 else replay_speed*2.0
 		return
+	if action == "open_village" and _can_act() and game.campaign.enabled:
+		village_open = true
+		drag_id = -1
+		dragging = false
+		return
+	if village_open:
+		if action == "close_village":
+			village_open = false
+		elif action == "offer":
+			game.offer_king()
+		elif action == "ritual":
+			if game.start_ritual():
+				village_open = false
+		elif action == "invoke":
+			game.invoke()
+		elif action.begins_with("build:"):
+			game.upgrade_village(action.get_slice(":",1))
+		elif action.begins_with("path:"):
+			game.choose_cultivation(action.get_slice(":",1))
+		_refresh_prediction()
+		return
 	if action.begins_with("reward_floor:"):
 		var f := int(action.get_slice(":",1))
 		if game.turn.phase==TurnManager.Phase.REWARD and (f==-1 or (f>=0 and f<Battle.KING_FLOOR and not game.is_floor_sealed(f))):
@@ -730,10 +843,14 @@ func _action(action: String) -> void:
 				var unit: MonsterInstance=game.manager.get_monster(selected_id)
 				if unit!=null and unit.data.is_protector:
 					_show("护法是本局唯一核心，不能炼化。")
+		"pause_auto": auto_paused = not auto_paused
 		"restart": confirm_restart = true
 		"cancel_restart": confirm_restart = false
 		"reset_now":
-			game.reset()
+			game.reset(-1, Data.BULL_PROTECTOR, campaign_mode)
+			village_open = false
+			auto_paused = false
+			preparation_left = 25.0
 			confirm_restart = false
 			selected_id = -1
 			selected_floor = 0
@@ -813,6 +930,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if event.keycode==KEY_ESCAPE:
 			confirm_restart = false
 		return
+	if village_open:
+		if event.keycode in [KEY_V,KEY_ESCAPE]:
+			_action("close_village")
+		return
 	if event.keycode==KEY_R:
 		confirm_restart = true
 		return
@@ -821,6 +942,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	match event.keycode:
 		KEY_SPACE: _action("end_turn")
 		KEY_G: _action("generate")
+		KEY_V: _action("open_village")
 		KEY_LEFT: _action("shift_back")
 		KEY_RIGHT: _action("shift_front")
 		KEY_ESCAPE:

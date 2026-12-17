@@ -17,6 +17,7 @@ func _button_state(main: Control, action: String) -> int:
 
 func _run() -> void:
 	var main = load("res://scenes/Main.tscn").instantiate()
+	main.campaign_mode = false
 	root.add_child(main)
 	await process_frame
 	check(main.game.can_act and main.game.round_number==1,"scene initializes in player phase")
