@@ -2,7 +2,7 @@
 config_version=5
 
 [application]
-config/name="锁妖塔 · 桃源村"
+config/name="锁妖塔 · 十万大山"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 
@@ -17,4 +17,4 @@ window/stretch/aspect="keep"
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-environment/defaults/default_clear_color=Color(0.94, 0.91, 0.82, 1)
+environment/defaults/default_clear_color=Color(0.09, 0.14, 0.17, 1)

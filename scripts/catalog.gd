@@ -1,36 +1,42 @@
 extends RefCounted
-## 所有时长按游戏秒计算。价格的两个位置固定为木材、石料。
-const OFFLINE_LIMIT = 8 * 3600
-const STOCK = ["木材", "石料", "灵能"]
-const JOBS = ["青竹林", "山石场", "寻灵队", "歇脚处"]
-const WORKERS = [
-	["竹团", "bear", 0, "97735b"],
-	["石头", "boar", 1, "eb9c86"],
-	["锦鲤", "carp", 2, "f7a554"],
-	["蛛儿", "spider", 2, "a190c7"],
-	["阿栗", "bear", 0, "b77946"],
-	["豆包", "boar", 1, "da8784"]
+const SIDE := 64
+const HOME := Vector2i(32,32)
+const NONE := Vector2i(-1,-1)
+const ITEMS := ["木材","石料","粮食","木板","砖块","炭火"]
+const PEOPLE := ["竹团","石头","锦鲤","蛛儿","阿栗","豆包"]
+const LAND := ["草地","树林","石矿","沃土","野果丛"]
+const FIRE := 0
+const DEPOT := 1
+const HUT := 2
+const SAW := 3
+const MINE := 4
+const GATHER := 5
+const FARM := 6
+const MILL := 7
+const KILN := 8
+const COAL := 9
+const ROAD := 10
+# 资源编号对应 ITEMS。采集场从邻近的自然地块采集，加工场从仓库领取原料。
+const BUILDINGS := [
+	{"name":"妖火祭坛","cost":{},"slots":0,"desc":"持续消耗燃料，庇护全村。"},
+	{"name":"山货仓库","cost":{0:10,1:6},"slots":0,"desc":"全村共享库存，就近取料和交货。"},
+	{"name":"茅草屋","cost":{0:7,1:2},"slots":0,"desc":"提供 3 个床位，安顿小妖。"},
+	{"name":"伐木场","cost":{},"slots":3,"land":1,"out":0,"qty":5,"time":12,"desc":"砍伐附近树林，向林后开拓视野。"},
+	{"name":"采石场","cost":{0:5},"slots":2,"land":2,"out":1,"qty":4,"time":14,"desc":"开采附近石矿，挖空后露出草地。"},
+	{"name":"采集营地","cost":{0:4},"slots":2,"land":4,"out":2,"qty":4,"time":10,"desc":"从附近果丛采集粮食。"},
+	{"name":"农田","cost":{0:7,1:3},"slots":2,"out":2,"qty":5,"time":36,"desc":"只能建在沃土上，持续收获粮食。"},
+	{"name":"木工坊","cost":{0:6,1:4},"slots":2,"input":0,"need":3,"out":3,"qty":2,"time":16,"desc":"3 木材制成 2 木板。"},
+	{"name":"砖窑","cost":{0:6,1:4},"slots":2,"input":1,"need":3,"out":4,"qty":2,"time":16,"desc":"3 石料烧成 2 砖块。"},
+	{"name":"炭窑","cost":{0:6,1:5},"slots":2,"input":0,"need":3,"out":5,"qty":2,"time":20,"desc":"3 木材烧成 2 炭火，优先供给祭坛。"},
+	{"name":"泥土路","cost":{},"slots":0,"desc":"小妖过路只需一半时间。"}
 ]
-const BUILDINGS = [
-	["伐木棚", "伐木效率每级增加 50%", [[14,6],[36,20]]],
-	["采石棚", "采石效率每级增加 50%", [[10,10],[26,30]]],
-	["小妖居", "每级迎来一位新伙伴", [[20,14],[44,38]]],
-	["引灵灯", "寻灵速度每级增加 30%", [[30,22],[50,42]]]
-]
-const TOWER_PRICES = [[36,26],[65,54]]
-const TECH = [
-	["听泉术", "辨认灵能，解读第一道封印", 1, [8,6], 8],
-	["巧作术", "全村伐木和采石效率增加 40%", 1, [18,12], 12],
-	["寻脉罗盘", "解锁深山灵脉和第二道封印", 2, [30,26], 16],
-	["解印真诀", "读懂最后一道封印的咒文", 3, [55,45], 24]
-]
-# 目的地、需要的队伍工作量、每趟灵能
-const ROUTES = [["桃溪浅滩",18,3],["深山灵脉",40,10]]
-# 封印、最低塔级、前置科技编号、所需灵能
-const SEALS = [["缄声印",1,0,6],["缚身印",2,2,15],["锁心印",3,3,30]]
-const SPEECH = [
-	"山脚的桃花又开了。小的们，听得见吗？",
-	"可算能说话了！先给本王报个菜名。",
-	"手能动了！等我出去，亲自给你们盖房。",
-	"本王自由了！走，回桃源村吃顿团圆饭。"
-]
+const BUILD_TIME := 16
+const RANGE := 7
+const STEP := 0.25
+const DELIVERY := {3:8,4:6}
+const ACTIONS := {"idle":"等待","build":"施工","fetch":"取料","work":"生产","return":"送货"}
+static func cost_text(cost:Dictionary) -> String:
+	var parts := PackedStringArray()
+	for id in cost:
+		parts.append("%d %s" % [cost[id],ITEMS[id]])
+	return "  ".join(parts) if not parts.is_empty() else "无需材料"
