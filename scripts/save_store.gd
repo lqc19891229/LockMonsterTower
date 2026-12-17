@@ -1,6 +1,6 @@
 extends RefCounted
 const Catalog=preload("res://scripts/catalog.gd")
-const DEFAULT_PATH="user://idle_v1.json"
+const DEFAULT_PATH="user://taoyuan_v2.json"
 const State=preload("res://scripts/idle_state.gd")
 var last_saved_at: float=0.0
 
@@ -45,9 +45,10 @@ func _read(path: String) -> Dictionary:
 	var file:=FileAccess.open(path,FileAccess.READ)
 	if file==null:
 		return {}
-	var parsed: Variant=JSON.parse_string(file.get_as_text())
+	var json := JSON.new()
+	var status := json.parse(file.get_as_text())
 	file.close()
-	return parsed if parsed is Dictionary else {}
+	return json.data if status == OK and json.data is Dictionary else {}
 
 ## 读取后立即把已结算状态写回，并以本次打开时间作为新基准，避免重复领取。
 ## 无效或倒退时钟不产生离线收益。离线最多 8 小时，研究完成后不自动购买下一项。
