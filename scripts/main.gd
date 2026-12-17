@@ -1,546 +1,414 @@
 extends Control
-const Catalog=preload("res://scripts/catalog.gd")
-const State=preload("res://scripts/idle_state.gd")
-const SaveStore=preload("res://scripts/save_store.gd")
-const Art=preload("res://scripts/world_art.gd")
-const PAPER=Color("f1e8d3")
-const CREAM=Color("fbf4e2")
-const INK=Color("423e31")
-const MUTED=Color("7c7565")
-const GREEN=Color("597e63")
-const EDGE=Color("cfc2a5")
-const GOLD=Color("a87e43")
-const PURPLE=Color("81728f")
-var state=State.new()
-var store=SaveStore.new()
-# Tests can instantiate the real interface without using the player's save slot.
-var save_enabled:=true
-var loaded_ready:=false
-var page:="village"
-var selected_worker:=-1
-var refresh_timer:=0.0
-var save_timer:=0.0
-var resource_labels: Dictionary={}
-var resource_rates: Dictionary={}
-var resource_bars: Dictionary={}
-var building_ui: Dictionary={}
-var research_ui: Dictionary={}
-var worker_buttons: Dictionary={}
-var recruit_buttons: Dictionary={}
-var job_buttons: Dictionary={}
-var worker_grid: GridContainer
-var worker_detail: Label
-var population_label: Label
-var village_view: HBoxContainer
-var tower_view: HBoxContainer
-var village_tab: Button
-var tower_tab: Button
-var stage_label: Label
-var stage_progress: ProgressBar
-var offer_label: Label
-var offer_cost: Label
-var offer_button: Button
-var research_status: Label
-var log_label: Label
-var save_label: Label
+const C = preload("res://scripts/catalog.gd")
+const State = preload("res://scripts/idle_state.gd")
+const Save = preload("res://scripts/save_store.gd")
+const Art = preload("res://scripts/world_art.gd")
+const Assignment = preload("res://scripts/assignment.gd")
+const INK = Color("203f3e")
+const MUTED = Color("566e63")
+const PARCHMENT = Color("faf3df")
+const JADE = Color("236759")
+const PEACH = Color("ae472e")
+const PLUM = Color("75548a")
+const LIME = Color("dbe9bb")
+const WHITE = Color("fffbee")
+const RIM = Color("d8cfad")
+const DARK = Color("143c3a")
+var state = State.new()
+var store = Save.new()
+var save_enabled := true
+var selected := -1
+var tab := 0
+var speed := 1
+var save_clock := 0.0
+var refresh_clock := 0.0
+var toast_left := 0.0
+var ready_to_save := false
+var stocks := []
+var yields := []
+var workers := []
+var sites := []
+var tabs := []
+var rows := []
+var prologue: Label
+var hint: Label
+var title: Label
+var story: Label
+var status: Label
+var notice: Label
+var objective: Label
+var tower_label: Label
+var meter: ProgressBar
+var travel: ProgressBar
+var unlock: Button
+var upgrade: Button
+var route: Button
+var speed_button: Button
+var pause_button: Button
 var reset_dialog: ConfirmationDialog
-var offline_dialog: AcceptDialog
-var art_village: Control
-var art_tower: Control
+var art: Control
 
 func _ready() -> void:
-	var report: Dictionary={}
+	var report: Dictionary = {}
 	if save_enabled:
-		report=store.load_and_settle(state)
-	else:
-		state.reset()
-	_create_theme()
-	_build_ui()
-	_rebuild_workers()
+		report = store.load_and_settle(state)
+		get_tree().auto_accept_quit = false
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Source Han Sans SC","WenQuanYi Zen Hei"])
+	font.allow_system_fallback = true
+	theme = Theme.new()
+	theme.default_font = font
+	theme.default_font_size = 17
+	_background()
+	_header()
+	_board()
+	_tower()
 	_refresh()
-	loaded_ready=true
+	ready_to_save = true
 	if save_enabled:
-		get_tree().auto_accept_quit=false
-		if not report.get("loaded",false):
+		if not report.loaded:
 			_save()
-		elif not report.get("saved",false):
-			save_label.text="存档写入失败"
-		if float(report.get("credited",0.0))>=5.0 or bool(report.get("damaged",false)):
-			_show_offline.call_deferred(report)
+		if report.damaged:
+			_message("主存档损坏，已恢复备份。" if report.loaded else "存档损坏，已重新开局。")
+		elif report.loaded and report.credited >= 5:
+			var g: Array = report.gained
+			_message("离线收获    木材 +%d     石料 +%d     灵能 +%d" % g, 10)
+		if report.loaded and not report.saved:
+			_message("离线结算后保存失败，请检查存档目录。")
 
-func _style(fill: Color,border: Color=EDGE,radius: int=9,margin: float=8.0) -> StyleBoxFlat:
-	var box:=StyleBoxFlat.new()
-	box.bg_color=fill
-	box.border_color=border
-	box.set_border_width_all(1)
+func _box(fill: Color, edge: Color, radius: int, width: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = fill
+	box.border_color = edge
+	box.set_border_width_all(width)
 	box.set_corner_radius_all(radius)
-	box.content_margin_left=margin
-	box.content_margin_right=margin
-	box.content_margin_top=margin
-	box.content_margin_bottom=margin
 	return box
 
-func _create_theme() -> void:
-	var t:=Theme.new()
-	var font:=SystemFont.new()
-	font.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Source Han Sans SC","WenQuanYi Zen Hei","Arial"])
-	font.allow_system_fallback=true
-	t.default_font=font
-	t.default_font_size=17
-	t.set_color("font_color","Label",INK)
-	t.set_color("font_color","Button",INK)
-	t.set_color("font_hover_color","Button",INK)
-	t.set_color("font_pressed_color","Button",Color("fff7e7"))
-	t.set_color("font_disabled_color","Button",Color("9b9585"))
-	t.set_stylebox("panel","PanelContainer",_style(CREAM))
-	t.set_stylebox("normal","Button",_style(Color("e9dfc6"),EDGE,8,5))
-	t.set_stylebox("hover","Button",_style(Color("dfd9b4"),GREEN,8,5))
-	t.set_stylebox("pressed","Button",_style(GREEN,GREEN,8,5))
-	t.set_stylebox("disabled","Button",_style(Color("e5dfcc"),Color("d8ceba"),8,5))
-	t.set_stylebox("focus","Button",_style(Color(0,0,0,0),GREEN,8,2))
-	t.set_stylebox("background","ProgressBar",_style(Color("e2d8bd"),Color("e2d8bd"),3,0))
-	t.set_stylebox("fill","ProgressBar",_style(GREEN,GREEN,3,0))
-	t.set_constant("separation","VBoxContainer",8)
-	t.set_constant("separation","HBoxContainer",10)
-	t.set_constant("h_separation","GridContainer",7)
-	t.set_constant("v_separation","GridContainer",7)
-	theme=t
+func _place(node: Control, rect: Rect2) -> void:
+	add_child(node)
+	node.position = rect.position
+	node.size = rect.size
 
-func _label(value: String,px: int=17,color: Color=INK) -> Label:
-	var l:=Label.new()
-	l.text=value
+func _paper(rect: Rect2, bg: Color, radius := 0, edge := Color.TRANSPARENT) -> Panel:
+	var panel := Panel.new()
+	panel.add_theme_stylebox_override("panel",_box(bg,edge,radius,1 if edge.a else 0))
+	panel.mouse_filter = MOUSE_FILTER_IGNORE
+	_place(panel,rect)
+	return panel
+
+func _label(rect: Rect2, line: String, px := 17, color := INK, centered := false) -> Label:
+	var l := Label.new()
+	l.text = line
 	l.add_theme_font_size_override("font_size",px)
 	l.add_theme_color_override("font_color",color)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if centered else HORIZONTAL_ALIGNMENT_LEFT
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = MOUSE_FILTER_IGNORE
+	l.clip_text = true
+	_place(l,rect)
 	return l
 
-func _button(value: String,callback: Callable,min_size: Vector2=Vector2(110,36),primary: bool=false) -> Button:
-	var b:=Button.new()
-	b.text=value
-	b.custom_minimum_size=min_size
-	b.pressed.connect(callback)
-	if primary:
-		b.add_theme_stylebox_override("normal",_style(GREEN,GREEN,8,5))
-		b.add_theme_stylebox_override("hover",_style(Color("729478"),GREEN,8,5))
-		b.add_theme_color_override("font_color",Color("fff7e7"))
-		b.add_theme_color_override("font_hover_color",Color("fff7e7"))
+func _tint(b: Button, bg: Color, fg: Color, edge := Color.TRANSPARENT) -> void:
+	b.add_theme_stylebox_override("normal",_box(bg,edge,11,2 if edge.a else 0))
+	b.add_theme_stylebox_override("hover",_box(bg.lightened(0.09),Color("d49454"),11,2))
+	b.add_theme_stylebox_override("pressed",_box(bg.darkened(0.08),Color("d49454"),11,2))
+	for key in ["font_color","font_hover_color","font_pressed_color","font_focus_color"]:
+		b.add_theme_color_override(key,fg)
+
+func _button(rect: Rect2, text: String, cb: Callable, bg := JADE, fg := WHITE, px := 17, drag := false) -> Button:
+	var b: Button = Assignment.new() if drag else Button.new()
+	b.text = text
+	b.clip_text = true
+	b.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	b.add_theme_font_size_override("font_size",px)
+	_tint(b,bg,fg)
+	b.add_theme_stylebox_override("disabled",_box(Color("e1dfcf"),Color.TRANSPARENT,11,0))
+	b.add_theme_color_override("font_disabled_color",Color("68736a"))
+	b.pressed.connect(cb)
+	_place(b,rect)
 	return b
 
-func _panel(parent: Node, min_size: Vector2=Vector2.ZERO, expand: bool=false, color: Color=CREAM,margin: float=9.0) -> VBoxContainer:
-	var panel:=PanelContainer.new()
-	panel.custom_minimum_size=min_size
-	panel.add_theme_stylebox_override("panel",_style(color,EDGE,10,margin))
-	parent.add_child(panel)
-	if expand:
-		panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		panel.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	var box:=VBoxContainer.new()
-	box.add_theme_constant_override("separation",5)
-	panel.add_child(box)
-	return box
+func _bar(rect: Rect2, color: Color, bg: Color) -> ProgressBar:
+	var p := ProgressBar.new()
+	p.show_percentage = false
+	p.mouse_filter = MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("background",_box(bg,bg,5,0))
+	p.add_theme_stylebox_override("fill",_box(color,color,5,0))
+	_place(p,rect)
+	return p
 
-func _bar() -> ProgressBar:
-	var bar:=ProgressBar.new()
-	bar.show_percentage=false
-	bar.max_value=1
-	bar.custom_minimum_size=Vector2(0,8)
-	return bar
+func _background() -> void:
+	_paper(Rect2(0,0,1440,900),PARCHMENT)
+	art = Art.new()
+	art.state = state
+	_place(art,Rect2(0,94,948,398))
+	_paper(Rect2(948,94,492,806),Color("efe6cc"))
+	_paper(Rect2(947,94,2,806),RIM)
 
-func _grow(parent: Node) -> void:
-	var spacer:=Control.new()
-	if parent is HBoxContainer:
-		spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	else:
-		spacer.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	parent.add_child(spacer)
-
-func _build_ui() -> void:
-	var bg:=ColorRect.new()
-	bg.color=PAPER
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
-	var outer:=MarginContainer.new()
-	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side in ["left","right","top","bottom"]:
-		outer.add_theme_constant_override("margin_"+side,22 if side in ["left","right"] else 16)
-	add_child(outer)
-	var root:=VBoxContainer.new()
-	root.add_theme_constant_override("separation",9)
-	outer.add_child(root)
-	var header:=HBoxContainer.new()
-	root.add_child(header)
-	header.add_child(_label("锁妖塔 · 小妖当家",31))
-	header.add_child(_label("妖村经营  /  科技修行",16,MUTED))
-	_grow(header)
-	save_label=_label("本地存档",14,MUTED)
-	header.add_child(save_label)
-	header.add_child(_button("保存",_save,Vector2(90,36)))
-	header.add_child(_button("重开",_confirm_reset,Vector2(90,36)))
-	var resource_row:=HBoxContainer.new()
-	root.add_child(resource_row)
-	for key in Catalog.RESOURCE_IDS:
-		var item:=_panel(resource_row,Vector2(0,66),true,CREAM,8)
-		var row:=HBoxContainer.new()
-		item.add_child(row)
-		row.add_child(_label(Catalog.RESOURCE_NAMES[key],18,INK))
-		var value:=_label("",24,INK)
-		resource_labels[key]=value
-		row.add_child(value)
-		_grow(row)
-		var rate:=_label("",15,GREEN)
-		resource_rates[key]=rate
-		row.add_child(rate)
-		var bar:=_bar()
-		resource_bars[key]=bar
-		item.add_child(bar)
-	var tabs:=HBoxContainer.new()
-	root.add_child(tabs)
-	village_tab=_button("妖村 · 小妖当家",func(): _set_page("village"),Vector2(200,38),true)
-	tabs.add_child(village_tab)
-	tower_tab=_button("锁妖塔 · 科技研究",func(): _set_page("tower"),Vector2(200,38))
-	tabs.add_child(tower_tab)
-	_grow(tabs)
-	research_status=_label("",15,PURPLE)
-	tabs.add_child(research_status)
-	var content:=Control.new()
-	content.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	root.add_child(content)
-	village_view=HBoxContainer.new()
-	village_view.add_theme_constant_override("separation",12)
-	village_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	content.add_child(village_view)
-	_build_village(village_view)
-	tower_view=HBoxContainer.new()
-	tower_view.add_theme_constant_override("separation",12)
-	tower_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	content.add_child(tower_view)
-	_build_tower(tower_view)
-	var footer:=HBoxContainer.new()
-	root.add_child(footer)
-	log_label=_label("",15,MUTED)
-	log_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	log_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	footer.add_child(log_label)
-	footer.add_child(_label("放置原型 · Godot 4.6",14,MUTED))
-	reset_dialog=ConfirmationDialog.new()
-	reset_dialog.title="重新开始"
-	reset_dialog.dialog_text="确定让小妖们重新安家？当前存档将被替换。"
-	reset_dialog.ok_button_text="确认重开"
-	reset_dialog.cancel_button_text="取消"
-	reset_dialog.confirmed.connect(_reset)
+func _header() -> void:
+	_paper(Rect2(0,0,1440,94),DARK)
+	_paper(Rect2(26,21,53,53),Color("d96145"),14)
+	_label(Rect2(26,19,53,54),"桃",32,WHITE,true)
+	_label(Rect2(95,12,195,40),"桃 源 村",27,WHITE)
+	_label(Rect2(96,50,212,28),"锁妖塔  ·  小妖当家",15,LIME)
+	for i in 3:
+		var x := 299 + i * 223
+		_paper(Rect2(x,19,1,55),Color("45665a"))
+		_label(Rect2(x+21,14,52,33),C.STOCK[i],18,[Color("ffd17f"),Color("c1dcd9"),Color("e5bcff")][i])
+		stocks.append(_label(Rect2(x+78,9,143,41),"",25,WHITE))
+		yields.append(_label(Rect2(x+22,48,195,30),"",15,Color("c8dcc9")))
+	pause_button = _button(Rect2(988,26,88,42),"暂停",_pause,Color("315954"))
+	speed_button = _button(Rect2(1085,26,92,42),"1 ×",_speed,Color("315954"))
+	_button(Rect2(1186,26,104,42),"保存",_save.bind(true),Color("315954"))
+	_button(Rect2(1299,26,110,42),"重开",_ask_reset,Color("315954"))
+	reset_dialog = ConfirmationDialog.new()
+	reset_dialog.title = "重新建村"
+	reset_dialog.dialog_text = "要清空本次桃源村的建设与破封进度吗？"
+	reset_dialog.ok_button_text = "重新开始"
+	reset_dialog.cancel_button_text = "取消"
+	reset_dialog.confirmed.connect(_reset_game)
 	add_child(reset_dialog)
-	offline_dialog=AcceptDialog.new()
-	offline_dialog.title="小妖们等你回来"
-	offline_dialog.ok_button_text="收下"
-	add_child(offline_dialog)
-	_set_page("village")
 
-func _build_village(parent: HBoxContainer) -> void:
-	var left:=_panel(parent,Vector2(710,0),true,CREAM,10)
-	var heading:=HBoxContainer.new()
-	left.add_child(heading)
-	heading.add_child(_label("山脚下的小妖村",24))
-	_grow(heading)
-	population_label=_label("",16,MUTED)
-	heading.add_child(population_label)
-	art_village=Art.new()
-	art_village.state=state
-	art_village.custom_minimum_size=Vector2(0,306)
-	art_village.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	left.add_child(art_village)
-	var residents_header:=HBoxContainer.new()
-	left.add_child(residents_header)
-	residents_header.add_child(_label("小妖居民",21))
-	residents_header.add_child(_label("选中小妖，安排岗位",14,MUTED))
-	var scroll:=ScrollContainer.new()
-	scroll.custom_minimum_size=Vector2(0,145)
-	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
-	left.add_child(scroll)
-	worker_grid=GridContainer.new()
-	worker_grid.columns=3
-	worker_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	scroll.add_child(worker_grid)
-	worker_detail=_label("尚未选择小妖。",15,MUTED)
-	left.add_child(worker_detail)
-	var jobs:=HBoxContainer.new()
-	left.add_child(jobs)
-	for job in ["spirit","crystal","food","rest"]:
-		var id: String=job
-		var name: String="休息" if id=="rest" else Catalog.building(id).job
-		var btn:=_button(name,func(): _assign(id),Vector2(130,36))
-		btn.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		jobs.add_child(btn)
-		job_buttons[id]=btn
+func _board() -> void:
+	_paper(Rect2(25,114,429,49),Color("163e39e8"),14)
+	prologue = _label(Rect2(42,115,404,45),"",17,WHITE)
+	for j in 3:
+		var x := 24+304*j
+		var b = _button(Rect2(x,471,292,110),"",_site.bind(j),WHITE,INK,18,true)
+		b.job = j
+		b.assigned.connect(_assign)
+		_tint(b,WHITE,INK,RIM)
+		var name_l := _label(Rect2(x+17,480,190,30),C.JOBS[j],20,INK)
+		var count_l := _label(Rect2(x+201,481,79,29),"",16,JADE,true)
+		var rate_l := _label(Rect2(x+17,512,267,31),"",16,MUTED)
+		var desc := _label(Rect2(x+17,542,260,28),"",15,PEACH)
+		sites.append([b,name_l,count_l,rate_l,desc])
+	travel = _bar(Rect2(648,562,257,7),PLUM,Color("e1d9e7"))
+	route = _button(Rect2(631,598,292,42),"",_change_route,PLUM,WHITE,16)
+	_label(Rect2(27,593,130,45),"小妖分工",23)
+	hint = _label(Rect2(160,594,467,43),"",16,MUTED)
+	for i in C.WORKERS.size():
+		var x := 24 + 152*i
+		_paper(Rect2(x,653,140,157),Color("eee4c9"),12,RIM)
+		_label(Rect2(x,692,140,66),"扩建小妖居\n迎接伙伴",16,MUTED,true)
+		var b = _button(Rect2(x,653,140,157),"",_select.bind(i),WHITE,INK,16,true)
+		b.person = i
+		var face = Art.new()
+		face.portrait = i
+		_place(face,Rect2(x+36,659,68,65))
+		var name_l := _label(Rect2(x,724,140,27),C.WORKERS[i][0],19,INK,true)
+		var talent := _label(Rect2(x,752,140,23),["伐木","采石","寻灵"][C.WORKERS[i][2]]+" +50%",14,MUTED,true)
+		var task := _label(Rect2(x,774,140,30),"",16,JADE,true)
+		workers.append([b,face,name_l,talent,task])
+	var rest = _button(Rect2(24,828,140,46),"歇脚处",_site.bind(3),Color("e8daba"),INK,16,true)
+	rest.job = 3
+	rest.assigned.connect(_assign)
+	notice = _label(Rect2(183,824,749,53),"",17,JADE)
 
-	var right:=_panel(parent,Vector2(610,0),true,CREAM,10)
-	var head:=HBoxContainer.new()
-	right.add_child(head)
-	head.add_child(_label("村庄建设",24))
-	_grow(head)
-	head.add_child(_label("产量按分钟显示",14,MUTED))
-	for definition in Catalog.BUILDINGS:
-		var id: String=definition.id
-		var card:=_panel(right,Vector2(0,83),false,Color("f4ecd7"),7)
-		var line:=HBoxContainer.new()
-		card.add_child(line)
-		var info:=VBoxContainer.new()
-		info.add_theme_constant_override("separation",1)
-		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		line.add_child(info)
-		var title_l:=_label("",19)
-		info.add_child(title_l)
-		info.add_child(_label(definition.desc,14,MUTED))
-		var detail:=_label("",15,GREEN)
-		info.add_child(detail)
-		var actions:=VBoxContainer.new()
-		actions.add_theme_constant_override("separation",3)
-		line.add_child(actions)
-		var cost:=_label("",13,GOLD)
-		actions.add_child(cost)
-		var button:=_button("升级",func(): _upgrade(id),Vector2(166,35),true)
-		actions.add_child(button)
-		building_ui[id]={"title":title_l,"detail":detail,"cost":cost,"button":button}
-	var recruit_title:=HBoxContainer.new()
-	right.add_child(recruit_title)
-	recruit_title.add_child(_label("招募小妖",20))
-	_grow(recruit_title)
-	recruit_title.add_child(_label(Catalog.cost_text(state.recruit_cost())+" / 只",14,MUTED))
-	var recruits:=GridContainer.new()
-	recruits.columns=2
-	right.add_child(recruits)
-	for species in Catalog.SPECIES:
-		var id: String=species.id
-		var btn:=_button(species.name+"  +",func(): _recruit(id),Vector2(0,36))
-		btn.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		recruits.add_child(btn)
-		recruit_buttons[id]=btn
+func _tower() -> void:
+	_paper(Rect2(970,114,448,234),DARK,18)
+	title = _label(Rect2(991,124,406,44),"",23,WHITE)
+	story = _label(Rect2(992,168,409,31),"",16,Color("f6d398"))
+	objective = _label(Rect2(992,205,404,32),"",17,WHITE)
+	meter = _bar(Rect2(992,245,404,10),Color("d6abea"),Color("406460"))
+	unlock = _button(Rect2(991,273,406,53),"",_action.bind("seal",0),Color("f4cb7c"),INK,18)
+	_paper(Rect2(970,360,448,77),WHITE,13)
+	tower_label = _label(Rect2(987,366,260,33),"",19)
+	status = _label(Rect2(987,400,259,26),"",15,MUTED)
+	upgrade = _button(Rect2(1247,375,155,47),"升级锁妖塔",_action.bind("tower",0))
+	for i in 2:
+		tabs.append(_button(Rect2(970+i*227,451,221,49),["塔内研究","村落建设"][i],_open_tab.bind(i)))
+	for i in 4:
+		var y := 514 + i*91
+		_paper(Rect2(970,y,448,81),WHITE,12)
+		var heading := _label(Rect2(985,y+5,271,31),"",18)
+		var desc := _label(Rect2(985,y+39,275,28),"",15,MUTED)
+		var act := _button(Rect2(1260,y+12,143,57),"",_row_action.bind(i),JADE,WHITE,15)
+		rows.append([heading,desc,act])
+	_open_tab(0)
 
-func _build_tower(parent: HBoxContainer) -> void:
-	var left:=_panel(parent,Vector2(805,0),true,CREAM,10)
-	left.add_child(_label("锁妖塔 · 五层研究殿",24))
-	left.add_child(_label("一次研究一项；在线、离线都会继续研究。",15,MUTED))
-	for tech in Catalog.TECHS:
-		var id: String=tech.id
-		var card:=_panel(left,Vector2(0,98),false,Color("f4ecd7"),8)
-		var line:=HBoxContainer.new()
-		card.add_child(line)
-		var info:=VBoxContainer.new()
-		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		info.add_theme_constant_override("separation",2)
-		line.add_child(info)
-		info.add_child(_label(tech.floor+"  ·  "+tech.name,20))
-		info.add_child(_label(tech.desc,15,MUTED))
-		info.add_child(_label(Catalog.cost_text(tech.cost)+"  /  %ds" % int(tech.duration),14,GOLD))
-		var actions:=VBoxContainer.new()
-		actions.add_theme_constant_override("separation",4)
-		line.add_child(actions)
-		var btn:=_button("开始研究",func(): _research(id),Vector2(164,36),true)
-		actions.add_child(btn)
-		var detail:=_label("",13,MUTED)
-		detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		actions.add_child(detail)
-		var bar:=_bar()
-		actions.add_child(bar)
-		research_ui[id]={"button":btn,"detail":detail,"bar":bar}
-	var right:=_panel(parent,Vector2(480,0),true,CREAM,12)
-	right.add_child(_label("妖王封印殿",25,PURPLE))
-	art_tower=Art.new()
-	art_tower.state=state
-	art_tower.mode="tower"
-	art_tower.custom_minimum_size=Vector2(0,242)
-	right.add_child(art_tower)
-	stage_label=_label("",24,PURPLE)
-	right.add_child(stage_label)
-	stage_progress=_bar()
-	stage_progress.custom_minimum_size=Vector2(0,12)
-	stage_progress.add_theme_stylebox_override("fill",_style(PURPLE,PURPLE,3,0))
-	right.add_child(stage_progress)
-	right.add_child(_label("每次复苏使全村采集基础倍率提高 10%。",15,MUTED))
-	right.add_child(HSeparator.new())
-	offer_label=_label("",18,INK)
-	offer_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	right.add_child(offer_label)
-	offer_cost=_label("",15,GOLD)
-	offer_cost.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	right.add_child(offer_cost)
-	offer_button=_button("供奉妖王",_offer,Vector2(0,45),true)
-	right.add_child(offer_button)
-	_grow(right)
-	right.add_child(_label("本版目标：恢复妖王修为，让封印松动。",15,MUTED))
-
-func _set_page(value: String) -> void:
-	page=value
-	village_view.visible=page=="village"
-	tower_view.visible=page=="tower"
-	_mark_selected(village_tab,page=="village")
-	_mark_selected(tower_tab,page=="tower")
-
-func _mark_selected(button: Button,active: bool) -> void:
-	button.add_theme_stylebox_override("normal",_style(GREEN if active else Color("e9dfc6"),GREEN if active else EDGE,8,5))
-	button.add_theme_stylebox_override("hover",_style(Color("729478") if active else Color("dfd9b4"),GREEN,8,5))
-	button.add_theme_color_override("font_color",Color("fff7e7") if active else INK)
-	button.add_theme_color_override("font_hover_color",Color("fff7e7") if active else INK)
-
-func _rebuild_workers() -> void:
-	for child in worker_grid.get_children():
-		worker_grid.remove_child(child)
-		child.queue_free()
-	worker_buttons.clear()
-	for worker in state.workers:
-		var id: int=worker.id
-		var btn:=_button("",func(): _select(id),Vector2(0,39))
-		btn.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		worker_grid.add_child(btn)
-		worker_buttons[id]=btn
-
-func _select(id: int) -> void:
-	selected_worker=id
+func _open_tab(i: int) -> void:
+	tab = i
+	for n in tabs.size():
+		_tint(tabs[n],JADE if i==n else Color("e1d6b7"),WHITE if i==n else INK)
 	_refresh()
 
-func _assign(job: String) -> void:
-	if state.assign(selected_worker,job):
-		_after_action()
+func _row_action(i: int) -> void:
+	_action("tech" if tab==0 else "build",i)
 
-func _recruit(kind: String) -> void:
-	if state.recruit(kind):
-		selected_worker=int(state.workers.back().id)
-		_rebuild_workers()
-		_after_action()
-
-func _upgrade(id: String) -> void:
-	if state.upgrade(id):
-		_after_action()
-
-func _research(id: String) -> void:
-	if state.start_research(id):
-		_after_action()
-
-func _offer() -> void:
-	if state.offer():
-		_after_action()
-
-func _after_action() -> void:
+func _action(kind: String, i: int) -> void:
+	if not state.perform(kind,i):
+		_message(state.blocked(kind,i))
+		return
+	match kind:
+		"tech": _message("魔王开始研究「%s」，小妖们继续干活。" % C.TECH[i][0])
+		"build": _message("%s建好了！新伙伴在歇脚处等候。" % C.BUILDINGS[i][0] if i==2 else "%s建好了！" % C.BUILDINGS[i][0])
+		"tower": _message("锁妖塔升至 %d 级，塔内开放了新研究。" % state.tower)
+		"seal": _message("魔王重获自由，桃源村迎来第一顿团圆饭！" if state.stage==3 else "「%s」已解开！" % C.SEALS[state.stage-1][0])
 	_refresh()
 	_save()
+
+func _select(i: int) -> void:
+	selected = -1 if selected==i else i
+	_refresh()
+
+func _site(j: int) -> void:
+	if selected >= 0:
+		_assign(selected,j)
+	else:
+		_message("先点一张小妖卡，再点「%s」派工。也可以直接拖过去。" % C.JOBS[j])
+
+func _assign(i: int, j: int) -> void:
+	if state.assign(i,j):
+		selected = -1
+		_message("%s去了%s。" % [C.WORKERS[i][0],C.JOBS[j]])
+		_refresh()
+		_save()
+
+func _change_route() -> void:
+	if state.switch_route():
+		_message("寻灵队已改道，原路线的进度会保留。")
+		_refresh()
+		_save()
+
+func _message(line: String, seconds := 5.0) -> void:
+	notice.text = line
+	toast_left = seconds
+
+func _cost(p: Array) -> String:
+	return "木 %d   石 %d" % p if not p.is_empty() else ""
 
 func _refresh() -> void:
-	var rate: Dictionary=state.rate_per_minute()
-	for key in Catalog.RESOURCE_IDS:
-		resource_labels[key].text="%d / %d" % [floori(state.resources[key]),int(state.capacity())]
-		resource_rates[key].text="已满" if state.resources[key]>=state.capacity()-0.0001 else "+%.1f / 分" % rate[key]
-		resource_bars[key].value=state.resources[key]/state.capacity()
-	population_label.text="居民 %d/%d  ·  休息 %d" % [state.workers.size(),state.population_limit(),state.count_job("rest")]
-	for worker in state.workers:
-		var btn: Button=worker_buttons.get(worker.id)
-		if btn!=null:
-			var job: String="休息" if worker.job=="rest" else Catalog.building(worker.job).job
-			btn.text="%s #%02d · %s" % [Catalog.species(worker.kind).name,worker.id,job]
-			_mark_selected(btn,worker.id==selected_worker)
-	var selected: Dictionary=state.worker(selected_worker)
-	worker_detail.text="请选择一只小妖。" if selected.is_empty() else "%s #%02d  ·  %s" % [Catalog.species(selected.kind).name,selected.id,Catalog.species(selected.kind).trait]
-	for job in job_buttons:
-		var btn: Button=job_buttons[job]
-		btn.disabled=not state.can_assign(selected_worker,job)
-		btn.text="休息" if job=="rest" else "%s %d/%d" % [Catalog.building(job).job,state.count_job(job),state.slots(job)]
-	for definition in Catalog.BUILDINGS:
-		var id: String=definition.id
-		var ui: Dictionary=building_ui[id]
-		ui.title.text="%s  ·  Lv.%d" % [definition.name,state.buildings[id]]
-		if id in Catalog.RESOURCE_IDS:
-			ui.detail.text="小妖 %d/%d  ·  %.1f / 分" % [state.count_job(id),state.slots(id),rate[id]]
-		elif id=="storage":
-			ui.detail.text="每种资源上限 %d" % int(state.capacity())
+	art.queue_redraw()
+	prologue.text = "大王回来了！桃源村今晚摆宴，谁都不许加班。" if state.stage==3 else "小妖们在塔旁建起桃源村，寻找灵能救出大王。"
+	var rate: Array = state.rates()
+	var trip: Array = C.ROUTES[state.route]
+	var eta := "等待派工" if rate[2]==0 else "%d 秒后返回" % ceili((trip[1]-state.progress[state.route])/rate[2])
+	for i in 3:
+		stocks[i].text = str(floori(state.stock[i]))
+		yields[i].text = "+%.1f / 秒" % rate[i] if i<2 else "+%d / 趟   %s" % [trip[2],eta]
+		sites[i][2].text = "%d 只" % state.jobs.count(i)
+		if i < 2:
+			sites[i][3].text = "每秒采集 %.1f %s" % [rate[i],C.STOCK[i]]
+			sites[i][4].text = "%s  ·  %s" % [C.BUILDINGS[i][0],"未建" if state.buildings[i]==0 else "%d 级" % state.buildings[i]]
 		else:
-			ui.detail.text="人口上限 %d" % state.population_limit()
-		var maxed: bool=state.buildings[id]>=Catalog.MAX_LEVEL
-		ui.cost.text="已达最高等级" if maxed else Catalog.cost_text(state.upgrade_cost(id))
-		ui.button.text="已满级" if maxed else "升级到 Lv.%d" % (state.buildings[id]+1)
-		ui.button.disabled=not state.can_upgrade(id)
-	for kind in recruit_buttons:
-		recruit_buttons[kind].disabled=not state.can_recruit(kind)
-	for tech in Catalog.TECHS:
-		var id: String=tech.id
-		var ui: Dictionary=research_ui[id]
-		var done: bool=id in state.researched
-		var active: bool=state.research_id==id
-		ui.button.text="研究完成" if done else ("研究中" if active else "开始研究")
-		ui.button.disabled=not state.can_research(id)
-		var needs: PackedStringArray=[]
-		for requirement in tech.requires:
-			if requirement not in state.researched:
-				needs.append(Catalog.tech_name(requirement))
-		ui.detail.text="已解锁" if done else ("剩余 %.1f 秒" % state.research_left if active else ("需 "+"/".join(needs) if not needs.is_empty() else ("研究队列占用" if not state.research_id.is_empty() else "等待研究")))
-		ui.bar.visible=active or done
-		ui.bar.value=1.0 if done else (1.0-state.research_left/float(tech.duration) if active else 0)
-	research_status.text="研究：%s  %.1fs" % [Catalog.tech_name(state.research_id),state.research_left] if not state.research_id.is_empty() else "研究队列空闲"
-	stage_label.text="妖王%s · %d%%" % [Catalog.STAGES[state.stage],Catalog.PROGRESS[state.stage]]
-	stage_progress.value=float(Catalog.PROGRESS[state.stage])/100.0
-	if state.stage>=Catalog.OFFERINGS.size():
-		offer_label.text="修为已经恢复，封印开始松动！"
-		offer_cost.text="暂不破封；征战功能留待后续版本。"
-		offer_button.text="本版目标已达成"
+			sites[i][3].text = "%s  ·  %s" % [trip[0],eta]
+		_tint(sites[i][0],WHITE,INK,Color("c5884e") if selected>=0 else RIM)
+	travel.value = 100*state.progress[state.route]/trip[1]
+	route.disabled = not state.known[2]
+	route.text = "前往%s  ·  每趟 %d 灵能" % [C.ROUTES[1-state.route][0],C.ROUTES[1-state.route][2]] if state.known[2] else "研究「寻脉罗盘」解锁深山"
+	hint.text = "拖动小妖到上方岗位，或先选小妖再点岗位" if selected<0 else "已选 %s，点岗位派工或送去歇脚" % C.WORKERS[selected][0]
+	for i in workers.size():
+		for node in workers[i]:
+			node.visible = i < state.jobs.size()
+		if i < state.jobs.size():
+			var chosen: bool = selected==i
+			_tint(workers[i][0],Color("ffdfaa") if chosen else WHITE,INK,PEACH if chosen else RIM)
+			workers[i][0].tooltip_text = "%s  ·  %s" % [C.WORKERS[i][0],C.JOBS[state.jobs[i]]]
+			workers[i][4].text = C.JOBS[state.jobs[i]]
+	title.text = "魔王居所   ·   封印已解 %d / 3" % state.stage
+	story.text = "「%s」" % C.SPEECH[state.stage]
+	var why: String = state.blocked("seal")
+	unlock.disabled = why != ""
+	if state.stage == 3:
+		objective.text = "三道封印已解，仍可继续建设桃源村。"
+		meter.value = 100
+		unlock.text = "大王回家了"
 	else:
-		var offering: Dictionary=Catalog.OFFERINGS[state.stage]
-		offer_label.text="下一阶段：%s\n研究前置：%s" % [Catalog.STAGES[state.stage+1],Catalog.tech_name(offering.requires)]
-		offer_cost.text="供奉需要："+Catalog.cost_text(offering.cost)
-		offer_button.text="供奉妖王"
-	offer_button.disabled=not state.can_offer()
-	log_label.text=state.logs[0] if not state.logs.is_empty() else ""
+		var seal: Array = C.SEALS[state.stage]
+		objective.text = "%s      灵能  %d / %d" % [seal[0],state.stock[2],seal[3]]
+		meter.value = 100.0*state.stock[2]/seal[3]
+		if state.research == seal[2]:
+			unlock.text = "正在研究%s   ·   剩余 %d 秒" % [C.TECH[seal[2]][0],ceili(state.remaining)]
+		elif why=="":
+			unlock.text = "解开%s  ·  消耗 %d 灵能" % [seal[0],seal[3]]
+		else:
+			unlock.text = "下一步   "+why
+	tower_label.text = "锁妖塔   ·   %d 级" % state.tower
+	status.text = _cost(state.price("tower")) if state.tower<3 else "已开放全部科技"
+	upgrade.text = "升级锁妖塔" if state.tower<3 else "已满级"
+	upgrade.disabled = state.blocked("tower")!=""
+	for i in 4:
+		var line: Array = rows[i]
+		var info: Array = C.TECH[i] if tab==0 else C.BUILDINGS[i]
+		var kind := "tech" if tab==0 else "build"
+		var p: Array = state.price(kind,i)
+		var reason: String = state.blocked(kind,i)
+		var verb := "研究" if tab==0 else ("建造" if state.buildings[i]==0 else "扩建")
+		line[0].text = info[0] + ("   ·   %d 秒" % info[4] if tab==0 else "   ·   %d / 2 级" % state.buildings[i])
+		line[1].text = info[1]
+		line[2].disabled = reason != ""
+		if tab==0 and i==state.research:
+			line[2].text = "研究中  %d 秒" % ceili(state.remaining)
+		elif p.is_empty():
+			line[2].text = "已掌握" if tab==0 else "已满级"
+		else:
+			line[2].text = (verb if reason=="" else reason) + "\n" + _cost(p)
+	if toast_left<=0:
+		if speed==0:
+			notice.text = "已暂停。点击「继续」恢复生产与研究。"
+		elif state.research>=0:
+			notice.text = "塔内正在研究「%s」，还需 %d 秒。" % [C.TECH[state.research][0],ceili(state.remaining)]
+		elif rate[2]==0 and state.stage<3:
+			notice.text = "寻灵队缺人。派一只小妖去寻灵，带回解开封印的灵能。"
+		else:
+			notice.text = "小妖们自动采集。木石用于营建和研究，灵能留给大王解封。"
 
 func _process(delta: float) -> void:
-	if not loaded_ready:
-		return
-	var result: Dictionary=state.advance(delta)
-	refresh_timer+=delta
-	save_timer+=delta
-	if refresh_timer>=0.2 or not result.finished.is_empty():
-		refresh_timer=0
+	toast_left -= delta
+	refresh_clock += delta
+	save_clock += delta
+	if speed>0:
+		var result = state.advance(delta*speed)
+		if not result.finished.is_empty():
+			_message("「%s」研究完成！" % C.TECH[result.finished[0]][0])
+			_save()
+	if refresh_clock>=0.2:
+		refresh_clock = 0
 		_refresh()
-	if save_timer>=10.0 or not result.finished.is_empty():
+	if save_clock>=10:
 		_save()
 
-func _save() -> void:
-	save_timer=0
-	if not loaded_ready and state.resources.is_empty():
-		return
-	if save_enabled:
-		save_label.text="已保存" if store.save(state) else "保存失败，请检查本地存档"
-	else:
-		save_label.text="测试模式"
+func _pause() -> void:
+	speed = 1 if speed==0 else 0
+	_sync_speed()
 
-func _show_offline(report: Dictionary) -> void:
-	var gained: Dictionary=report.get("gained",{})
-	var duration:=int(report.get("credited",0.0))
-	var parts: PackedStringArray=[]
-	for key in Catalog.RESOURCE_IDS:
-		parts.append("%s +%d" % [Catalog.RESOURCE_NAMES[key],floori(gained.get(key,0))])
-	var intro: String="离线 %dh %dm（最多结算 8 小时）\n%s" % [floori(duration/3600.0),floori(fmod(duration,3600)/60.0),"  ·  ".join(parts)]
-	for id in report.get("finished",[]):
-		intro+="\n完成研究："+Catalog.tech_name(id)
-	if report.get("damaged",false):
-		intro+="\n发现异常存档，已尝试备用存档；无有效备份时新建村庄。"
-	if report.get("loaded",false) and not report.get("saved",false):
-		intro+="\n写入失败：请检查存档后手动保存。"
-	offline_dialog.dialog_text=intro
-	offline_dialog.popup_centered(Vector2i(550,230))
+func _speed() -> void:
+	speed = 4 if speed==1 else 1
+	_sync_speed()
 
-func _confirm_reset() -> void:
-	reset_dialog.popup_centered(Vector2i(470,165))
-
-func _reset() -> void:
-	state.reset()
-	selected_worker=-1
-	_rebuild_workers()
-	_set_page("village")
+func _sync_speed() -> void:
+	art.running = speed>0
+	speed_button.text = "%d ×" % maxi(1,speed)
+	pause_button.text = "继续" if speed==0 else "暂停"
+	toast_left = 0
 	_refresh()
+
+func _ask_reset() -> void:
+	reset_dialog.popup_centered()
+
+func _reset_game() -> void:
+	state.reset()
+	speed = 1
+	selected = -1
+	_open_tab(0)
+	_sync_speed()
+	_message("桃源村重新开张了。")
 	_save()
 
-func _notification(what: int) -> void:
-	if not loaded_ready or not save_enabled:
+func _save(manual := false) -> void:
+	save_clock = 0
+	if not save_enabled or not ready_to_save:
 		return
-	if what==NOTIFICATION_WM_CLOSE_REQUEST:
-		_save()
-		get_tree().quit()
-	elif what==NOTIFICATION_APPLICATION_FOCUS_OUT:
-		_save()
+	if not store.save(state):
+		_message("保存失败，请检查存档目录。")
+	elif manual:
+		_message("进度已保存。")
+
+func _notification(what: int) -> void:
+	if ready_to_save and save_enabled:
+		if what==NOTIFICATION_WM_CLOSE_REQUEST:
+			_save()
+			get_tree().quit()
+		elif what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_save()

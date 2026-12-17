@@ -2,7 +2,7 @@
 config_version=5
 
 [application]
-config/name="锁妖塔：小妖当家"
+config/name="锁妖塔 · 桃源村"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 
