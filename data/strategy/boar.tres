@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="MonsterData" load_steps=2 format=3]
+[ext_resource type="Script" path="res://scripts/monsters/monster_data.gd" id="1"]
+[resource]
+script = ExtResource("1")
+monster_id = &"boar"
+display_name = "野猪精"
+glyph = "猪"
+color = Color(0.83, 0.55, 0.40, 1)
+description = "开战后闷头冲锋，首次命中造成额外伤害并击退敌人。"
+max_hp = 58
+attack = 13
+attack_count = 1
+capacity_cost = 2
+role = &"冲锋"
+tags = Array[StringName]([&"近战", &"冲锋"])
+skills = Array[StringName]([&"charge"])

@@ -10,8 +10,8 @@ config_version=5
 
 [application]
 
-config/name="锁妖塔 · 万妖之劫"
-run/main_scene="res://scenes/Main.tscn"
+config/name="锁妖塔 · 小妖当家"
+run/main_scene="res://scenes/Strategy.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
 
