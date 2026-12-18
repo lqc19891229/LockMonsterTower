@@ -51,18 +51,15 @@ func draw(ui):
 func inventory(ui):
 	var g = ui.game
 	var prod = g.production
-	ui.txt(257, 128, 650, "全村仓库  /  生产管理", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
-	ui.txt(257, 179, 1090, "保留量保护自动生产的原料。全村目标限制所有建筑及基础行动的产出，设为 0 表示不限。", 19, MUTE)
+	ui.txt(257, 116, 650, "全村仓库  /  生产管理", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
+	ui.txt(257, 156, 1090, "保留量保护自动生产的原料。全村目标限制所有建筑及基础行动的产出，设为 0 表示不限。", 19, MUTE)
 	for col in [["物资", 257], ["库存 / 仓容", 407], ["可加工", 585], ["最低保留量", 798], ["全村生产目标", 1135]]:
-		ui.txt(col[1], 236, 195, col[0], 17, GOLD)
+		ui.txt(col[1], 193, 195, col[0], 17, GOLD)
 	for j in g.RESOURCES.size():
 		var key = g.RESOURCES[j]
-		var y = 291 + 65 * j
-		ui.box(Rect2(244, y - 29, 1112, 58), DARK, 9)
-		if j == 2:
-			ui.wheat(275, y)
-		else:
-			ui.symbol(275, y, j if j < 2 else j - 1)
+		var y = 235 + 47 * j
+		ui.box(Rect2(244, y - 22, 1112, 44), DARK, 9)
+		ui.symbol(275, y, key)
 		ui.txt(306, y, 90, key, 21, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
 		ui.txt(
 			412,
@@ -121,38 +118,40 @@ func workshop(ui):
 		18,
 		MUTE
 	)
+	if row in [0, 2]:
+		button(ui, Rect2(782, 111, 126, 51), "改建", ["rebuild"])
 	button(ui, Rect2(924, 111, 186, 51), "恢复生产" if plan.paused else "暂停生产", ["pause"], plan.paused)
 	button(ui, Rect2(1126, 111, 214, 51), "移动建筑", ["move"])
-	ui.box(Rect2(248, 208, 1104, 77), DARK, 10)
+	ui.box(Rect2(248, 195, 1104, 60), DARK, 10)
 	var base = []
 	for key in Recipes.BASIC[row]:
 		base.append(Recipes.label(key))
-	ui.txt(270, 246, 468, "区域基础    " + "  ·  ".join(base), 18, MUTE)
+	ui.txt(270, 225, 468, "区域基础    " + "  ·  ".join(base), 18, MUTE)
 	button(
 		ui,
-		Rect2(734, 225, 111, 42),
+		Rect2(734, 204, 111, 42),
 		"已开启" if prod.basic[row] else "已关闭",
 		["basic", row],
 		prod.basic[row]
 	)
-	ui.txt(878, 246, 451, "本次基础    " + simulation.base, 18, JADE)
-	ui.txt(255, 318, 1068, "从上往下选第一条可用配方，每次只做一批。点「指定」只做这一条，再点恢复自动。", 18, CREAM)
+	ui.txt(878, 225, 451, "本次基础    " + simulation.base, 18, JADE)
+	ui.txt(255, 276, 1068, "从上往下选第一条可用配方，每次只做一批。点「指定」只做这一条，再点恢复自动。", 18, CREAM)
 	for j in plan.order.size():
 		var key = plan.order[j]
-		var y = 375 + j * 70
+		var y = 319 + j * 46
 		var used = step.key == key
 		ui.box(
-			Rect2(248, y - 31, 1104, 62), "214f49" if used else DARK, 9, JADE if used else "345555"
+			Rect2(248, y - 22, 1104, 44), "214f49" if used else DARK, 9, JADE if used else "345555"
 		)
 		ui.mid(251, y, 53, str(j + 1), 19, GOLD, true)
-		ui.txt(311, y, 130, key, 21, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
-		ui.txt(453, y, 227, Recipes.label(key, g.tiers[i], bonus), 18, CREAM)
+		ui.txt(305, y, 96, key, 19, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
+		ui.txt(404, y, 288, Recipes.label(key, g.tiers[i], bonus), 17, CREAM)
 		var state = step.reasons[key]
 		if used:
 			state = "本次 +%d" % step.amount
 		elif not state:
 			state = step.status if step.status else "备用"
-		ui.mid(675, y, 143, state, 17, JADE if used else MUTE)
+		ui.mid(695, y, 143, state, 17, JADE if used else MUTE)
 		button(
 			ui,
 			Rect2(845, y - 20, 108, 40),
@@ -172,20 +171,20 @@ func workshop(ui):
 		if j + 1 < plan.order.size():
 			button(ui, Rect2(1225, y - 20, 102, 40), "下移", ["shift", key, 1])
 	var product = Recipes.BOOK[plan.order[0]].product
-	ui.txt(256, 598, 235, "本建筑目标 · " + product, 19, GOLD)
-	stepper(ui, 469, 598, plan.limit, "limit", product)
-	ui.txt(754, 598, 325, "参照全村库存，0 为不限", 16, MUTE)
-	button(ui, Rect2(1108, 578, 225, 42), "全村仓库", ["inventory"])
-	ui.box(Rect2(248, 650, 1104, 59), DARK, 8)
+	ui.txt(256, 646, 235, "本建筑目标 · " + product, 19, GOLD)
+	stepper(ui, 469, 646, plan.limit, "limit", product)
+	ui.txt(754, 646, 325, "参照全村库存，0 为不限", 16, MUTE)
+	button(ui, Rect2(1108, 625, 225, 42), "全村仓库", ["inventory"])
+	ui.box(Rect2(248, 677, 1104, 43), DARK, 8)
 	ui.txt(
 		268,
-		680,
-		493,
+		699,
+		375,
 		"本格    " + (step.key + " · " + product + " +%d" % step.amount if step.key else step.status),
 		20,
 		GOLD
 	)
-	ui.txt(770, 680, 558, "全行预览    " + simulation.label, 20, JADE)
+	ui.txt(650, 699, 675, "全行预览    " + simulation.label, 20, JADE)
 
 
 func click(ui, p):
@@ -204,6 +203,8 @@ func execute(ui, action):
 			ui.dismiss()
 		"inventory":
 			ui.show_panel("inventory")
+		"rebuild":
+			ui.open_build(i)
 		"move":
 			ui.start_move(i)
 		"basic":

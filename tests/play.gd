@@ -54,14 +54,18 @@ func test_board():
 	g.move_unit(0, 1)
 	g.act(0)
 	check(g.stock["木材"] == 10 and g.stock["野果"] == 5, "independent caps and orchard")
-	g.stock["香火"] = 10
+	g.stock["熟食"] = 10
+	g.move_unit(2, 10)
 	var count = g.turns
 	g.act(2)
 	check(g.turns == count and g.stock["野果"] == 5, "full inventory preserves input")
 	g.stock["灵力"] = 100
+	g.move_unit(0, 15)
 	g.act(3)
-	check(g.stock["灵力"] == 102, "uncapped spirit")
+	check(g.stock["灵力"] == 104 and g.stock["熟食"] == 7, "uncapped spirit from cooked food")
 	check(g.build(6, "仓库") and g.store_limit() == 20, "passive warehouse")
+	check(not g.upgrade(6) and g.stock["木材"] == 7, "stone required, wood retained")
+	g.stock["石材"] = 6
 	check(g.upgrade(6) and g.store_limit() == 30, "upgrade warehouse")
 	g.add_unit(5)
 	g.move_unit(4, 6)
@@ -79,7 +83,7 @@ func test_board():
 	g.upgrade(5)
 	g.upgrade(5)
 	g.act(1)
-	check(g.stock["粮食"] == 15, "field upgrades")
+	check(g.stock["粮食"] == 15 and g.stock["石材"] == 0, "field upgrades")
 
 
 func test_recruit():
@@ -101,6 +105,7 @@ func test_recruit():
 	check(g.slots[0] == 4 and g.slots[1] == kind, "duplicates are independent")
 	g.stock["野果"] = 8
 	g.stock["木材"] = 10
+	g.stock["石材"] = 4
 	g.upgrade(6)
 	check(g.offer(6).size() == 3, "banner level 2")
 	g.stock["木材"] = 10
@@ -163,13 +168,40 @@ func run():
 	check(ui.choices == offered, "retained candidates")
 	ui.click(ui.choice_rect(0).get_center())
 	check(ui.game.stock["粮食"] == 1 and ui.game.kinds.size() == 5, "recruit from board")
+	ui.game.stock["野果"] = 5
+	ui.game.stock["酒水"] = 2
+	ui.game.production.reserve["酒水"] = 1
+	ui.click(ui.tile(6).get_center())
+	ui.click(ui.choice_rect(ui.choices.find("美酒招募")).get_center())
+	check(ui.choices.size() == 2 and ui.choices.min() >= 4, "wine attracts advanced candidates")
+	var advanced = ui.choices
+	ui.click(ui.choice_rect(0).get_center())
+	check(ui.dialog == "spend", "wine reserve warning")
+	ui.click(ui.CANCEL.get_center())
+	check(ui.game.stock["酒水"] == 2 and ui.game.kinds.size() == 5, "cancel wine")
+	ui.click(ui.tile(6).get_center())
+	ui.click(ui.choice_rect(ui.choices.find("美酒招募")).get_center())
+	check(ui.choices == advanced, "stable advanced candidates")
+	ui.click(ui.PAY.get_center())
+	ui.click(ui.choice_rect(0).get_center())
+	ui.click(ui.CONFIRM.get_center())
+	check(
+		(
+			ui.game.kinds[-1] == advanced[0]
+			and ui.game.stock["酒水"] == 0
+			and ui.game.stock["野果"] == 0
+			and ui.game.stock["粮食"] == 1
+		),
+		"wine with fruit first"
+	)
 	ui.game.stock["木材"] = 10
+	ui.game.stock["石材"] = 1
 	ui.click(ui.tile(7).get_center())
 	ui.click(ui.choice_rect(2).get_center())
 	ui.click(ui.tile(7).get_center())
 	ui.click(ui.choice_rect(0).get_center())
 	check(ui.game.pop_limit() == 10, "upgrade via board")
-	for i in 5:
+	for i in 4:
 		ui.game.add_unit(0)
 	ui.click(ui.PAGE_RIGHT.get_center())
 	check(ui.unit_at(ui.card(0).get_center()) == 9, "paginated hand")
@@ -177,7 +209,7 @@ func run():
 	ui.click(ui.CONFIRM.get_center())
 	check(ui.page == 0 and ui.game.kinds.size() == 4, "reset page")
 	ui.click(ui.tile(2).get_center())
-	check(ui.choices == ["伐木场", "果园"], "mountain choices")
+	check(ui.choices == ["伐木场", "果园", "采石场", "采药棚"], "mountain choices")
 	ui.click(ui.choice_rect(1).get_center())
 	check(ui.game.buildings[2] == "果园", "orchard via menu")
 	ui.game.act(0)
@@ -190,10 +222,10 @@ func run():
 	ui.click(ui.CONFIRM.get_center())
 	for i in 4:
 		ui.click(ui.card(ui.game.hand.find(i)).get_center())
-		ui.click(ui.tile([0, 1, 10, 15][i]).get_center())
+		ui.click(ui.tile([0, 5, 10, 15][i]).get_center())
 	check(ui.game.hand.is_empty(), "click to assign")
-	for i in 17:
-		for r in [0, 2, 3]:
+	for i in 10:
+		for r in [0, 1, 2, 3, 3]:
 			var expected = ui.game.simulate(r).stock
 			ui.click(ui.row_button(r).get_center())
 			check(expected == ui.game.stock, "preview")
@@ -207,7 +239,7 @@ func run():
 		ui.game.won() and ui.game.hand.size() == 2 and ui.game.waiting.size() == 2,
 		"win at full capacity"
 	)
-	check(ui.game.stock["灵力"] == 2 and ui.game.turns == 51, "carry and consume all five costs")
+	check(ui.game.stock["灵力"] == 0 and ui.game.turns == 50, "carry and consume all five costs")
 	var old = ui.game.turns
 	ui.click(ui.row_button(0).get_center())
 	check(old == ui.game.turns, "win lock")

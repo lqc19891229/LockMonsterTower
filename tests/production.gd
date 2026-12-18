@@ -17,89 +17,170 @@ func _initialize():
 	call_deferred("run")
 
 
+func test_offerings():
+	var cases = {
+		"山果供奉": [{"野果": 4}, 2],
+		"五谷供奉": [{"粮食": 4}, 2],
+		"灵草供奉": [{"灵草": 3}, 3],
+		"美食供奉": [{"熟食": 3}, 4],
+		"美酒供奉": [{"酒水": 2}, 5],
+		"酒肉供奉": [{"熟食": 2, "酒水": 1}, 7],
+		"丰盛供奉": [{"熟食": 3, "酒水": 2, "野果": 2}, 12]
+	}
+	for key in cases:
+		var g = Village.new()
+		var inputs = cases[key][0]
+		g.move_unit(0, 15)
+		g.production.pin(15, key)
+		var expected = g.stock.duplicate()
+		expected["灵力"] = cases[key][1]
+		for ingredient in inputs:
+			g.stock[ingredient] = inputs[ingredient]
+		for ingredient in inputs:
+			g.stock[ingredient] -= 1
+			var before = g.stock.duplicate()
+			g.act(3)
+			check(g.stock == before and g.turns == 0, key + " missing " + ingredient)
+			g.stock[ingredient] += 1
+		check(g.simulate(3).stock == expected, key + " preview")
+		g.act(3)
+		check(g.stock == expected and g.turns == 1, key + " settlement")
+	var g = Village.new()
+	g.move_unit(3, 15)
+	g.stock["熟食"] = 3
+	g.stock["酒水"] = 2
+	g.stock["野果"] = 4
+	var p = g.production
+	check(g.simulate(3).stock["灵力"] == 13, "richest first with fox")
+	p.reserve["野果"] = 3
+	check(g.simulate(3).details[15].key == "酒肉供奉", "fallback to combo")
+	p.reserve["熟食"] = 2
+	check(g.simulate(3).details[15].key == "美酒供奉", "fallback to wine")
+	p.pin(15, "丰盛供奉")
+	g.act(3)
+	check(g.turns == 0 and g.stock["酒水"] == 2 and g.stock["熟食"] == 3, "protected combo")
+	p.reserve["熟食"] = 0
+	p.reserve["野果"] = 0
+	p.targets["灵力"] = 12
+	check(not g.simulate(3).possible, "target includes specialty")
+	p.targets["灵力"] = 0
+	p.basic[3] = true
+	check(g.simulate(3).details[15].status == "缺2野果", "base first")
+	p.reserve["野果"] = 2
+	check(g.simulate(3).stock["灵力"] == 13, "reserve also applies to base")
+
+
+func test_materials():
+	var g = Village.new()
+	check(g.stock.size() == 8 and g.build(2, "采石场"), "new mountain")
+	g.move_unit(0, 2)
+	g.act(0)
+	g.act(0)
+	check(g.stock["石材"] == 4 and g.build(3, "采药棚"), "stone")
+	g.move_unit(1, 3)
+	g.act(0)
+	check(g.stock["灵草"] == 2 and g.build(16, "祭坛") and g.stock["石材"] == 4, "herbs and altar")
+	g.move_unit(3, 15)
+	g.move_unit(0, 16)
+	g.stock["野果"] = 4
+	var step = g.simulate(3)
+	check(step.stock["灵力"] == 3 and step.active == [0], "one fruit batch for two altars")
+	g.move_building(15, 16)
+	check(g.simulate(3).stock["灵力"] == 2, "altar order")
+	g.stock["木材"] = 3
+	g.build(11, "酿酒坊")
+	g.move_unit(2, 11)
+	g.stock["粮食"] = 5
+	g.act(2)
+	check(g.stock["酒水"] == 4 and g.stock["粮食"] == 3 and g.stock["灵草"] == 1, "herb wine")
+	g.production.toggle(11, "灵草酒")
+	g.act(2)
+	check(g.stock["酒水"] == 7 and g.stock["野果"] == 1, "fruit wine")
+	g.act(2)
+	check(g.stock["酒水"] == 10 and g.stock["粮食"] == 0, "rice wine")
+
+
 func test_fallback():
 	var g = Village.new()
 	var p = g.production
 	g.move_unit(2, 10)
 	g.stock["野果"] = 3
 	g.stock["粮食"] = 5
+	g.stock["灵草"] = 1
 	var before = g.stock.duplicate()
 	var result = g.simulate(2)
-	check(
-		result.stock["香火"] == 4 and result.details[10].key == "木香", "base first, fallback to wood"
-	)
-	check(result.details[10].reasons["果香"] == "缺1野果", "reason uses post-base stock")
+	check(result.stock["熟食"] == 7 and result.details[10].key == "灵草饭", "herbal meal")
 	check(g.stock == before and g.turns == 0, "non-mutating preview")
-	p.reserve["木材"] = 1
-	p.reserve["野果"] = 2
+	p.reserve["灵草"] = 1
+	check(g.simulate(2).details[10].key == "炊饭", "second recipe")
+	p.reserve["粮食"] = 4
 	result = g.simulate(2)
 	check(
-		result.stock["野果"] == 3 and result.stock["木材"] == 3 and result.stock["粮食"] == 2,
-		"reserve protects both basic and plants"
+		(
+			result.stock["野果"] == 0
+			and result.stock["木材"] == 2
+			and result.stock["粮食"] == 5
+			and result.stock["熟食"] == 5
+		),
+		"fruit meal"
 	)
-	check(result.details[10].key == "谷香", "third recipe")
-	p.pin(10, "木香")
+	check(result.details[10].key == "烤山果", "third recipe")
+	p.pin(10, "炊饭")
 	check(
-		not g.simulate(2).possible and g.simulate(2).details[10].status == "保留木材",
+		not g.simulate(2).possible and g.simulate(2).details[10].status == "保留粮食",
 		"pinned no fallback"
 	)
-	p.pin(10, "木香")
-	p.toggle(10, "谷香")
+	p.pin(10, "炊饭")
+	p.toggle(10, "烤山果")
 	check(not g.simulate(2).possible, "disabled recipe skipped")
-	p.reserve["野果"] = 0
+	p.reserve["粮食"] = 0
+	p.reserve["灵草"] = 0
+	p.basic[2] = true
+	check(g.simulate(2).stock["熟食"] == 10, "basic and kitchen")
 	p.basic[2] = false
-	p.reserve["木材"] = 0
-	check(g.simulate(2).details[10].key == "果香", "basic off")
-	p.shift(10, "木香", -1)
-	check(g.simulate(2).details[10].key == "木香", "priority")
+	p.shift(10, "炊饭", -1)
+	check(g.simulate(2).details[10].key == "炊饭", "priority")
 	p.plans[10].paused = true
 	g.act(2)
 	check(g.turns == 0 and g.stock == before, "paused preserves inventory and turn")
 	p.plans[10].paused = false
-	p.toggle(10, "木香")
-	p.toggle(10, "果香")
+	p.toggle(10, "炊饭")
+	p.toggle(10, "灵草饭")
 	check(g.simulate(2).details[10].status == "全部禁用", "none enabled")
-	p.pin(10, "谷香")
+	p.pin(10, "烤山果")
 	g.act(2)
 	check(g.turns == 1 and g.stock == result.stock, "preview and execution match")
-	g.move_unit(3, 15)
-	p.basic[3] = false
-	g.stock["粮食"] = 4
-	g.stock["野果"] = 4
-	p.reserve["香火"] = 3
-	check(g.simulate(3).details[15].key == "献果聚灵", "offering fruit")
-	p.reserve["野果"] = 1
-	g.act(3)
-	check(g.stock["灵力"] == 3 and g.stock["粮食"] == 0 and g.stock["香火"] == 3, "offering grain")
 
 
 func test_caps():
 	var g = Village.new()
 	var p = g.production
-	g.move_unit(2, 10)
+	g.add_unit(6)
+	g.move_unit(4, 10)
 	p.basic[2] = false
-	g.stock["香火"] = 8
+	g.stock["熟食"] = 5
 	g.stock["野果"] = 6
 	g.act(2)
 	check(
-		g.stock["香火"] == 8 and g.stock["野果"] == 6 and g.turns == 0,
+		g.stock["熟食"] == 5 and g.stock["野果"] == 6 and g.turns == 0,
 		"cannot split batch including specialty"
 	)
-	g.stock["香火"] = 7
-	p.targets["香火"] = 9
+	g.stock["熟食"] = 4
+	p.targets["熟食"] = 9
 	check(g.simulate(2).details[10].status == "超出目标", "full batch exceeds target")
-	p.targets["香火"] = 10
-	p.plans[10].limit = 7
+	p.targets["熟食"] = 10
+	p.plans[10].limit = 4
 	check(g.simulate(2).details[10].status == "已达目标", "lower local limit")
 	p.plans[10].limit = 0
 	g.act(2)
-	check(g.stock["香火"] == 10 and g.stock["野果"] == 4, "exact fit")
-	p.targets["香火"] = 0
+	check(g.stock["熟食"] == 10 and g.stock["野果"] == 3, "exact fit")
+	p.targets["熟食"] = 0
 	p.basic[2] = true
 	check(g.simulate(2).details[10].status == "仓库已满", "full warehouse")
 	p.targets["木材"] = 4
 	g.act(0)
 	check(g.stock["木材"] == 4, "gathering fits available space")
+	p.basic[3] = true
 	p.targets["灵力"] = 1
 	check(not g.simulate(3).possible, "basic obeys spirit cap")
 	p.targets["灵力"] = 0
@@ -109,36 +190,41 @@ func test_caps():
 func test_swap():
 	var g = Village.new()
 	var p = g.production
-	g.build(11, "制香坊")
+	g.build(11, "厨房")
+	g.stock["木材"] = 3
+	g.build(6, "仓库")
 	p.basic[2] = false
-	p.pin(10, "果香")
-	p.pin(11, "果香")
+	p.pin(10, "烤山果")
+	p.pin(11, "烤山果")
 	p.plans[10].limit = 6
-	g.move_unit(2, 10)
+	g.add_unit(6)
+	g.move_unit(4, 10)
 	g.move_unit(0, 11)
-	g.stock["野果"] = 2
+	g.stock["野果"] = 3
+	g.stock["木材"] = 1
 	var result = g.simulate(2)
 	check(
-		result.stock["香火"] == 3 and result.details[11].status == "缺2野果",
+		result.stock["熟食"] == 6 and result.details[11].status == "缺3野果",
 		"leftmost gets scarce input"
 	)
 	check(not g.move_building(10, 16), "reject different area")
 	check(
-		g.move_building(10, 11) and g.slots[11] == 2 and p.plans[11].limit == 6,
+		g.move_building(10, 11) and g.slots[11] == 4 and p.plans[11].limit == 6,
 		"swap plan and worker"
 	)
-	check(g.simulate(2).stock["香火"] == 2, "new order changes production")
+	check(g.simulate(2).stock["熟食"] == 5, "new order changes production")
 	check(g.move_building(11, 14) and g.buildings[11] == "" and not p.plans[11], "move to land")
-	p.toggle(14, "果香")
+	p.toggle(14, "烤山果")
 	check(p.plans[10].disabled.is_empty(), "independent state")
 	g.stock["木材"] = 10
+	g.stock["石材"] = 1
 	g.upgrade(5)
 	g.move_unit(1, 5)
 	p.plans[5].paused = true
 	g.move_building(5, 8)
 	check(g.tiers[8] == 1 and g.slots[8] == 1 and p.plans[8].paused, "field retains tier and pause")
 	g.build(8, "仓库")
-	check(not p.plans[8] and g.store_limit() == 20, "rebuild removes stale plan")
+	check(not p.plans[8] and g.store_limit() == 30, "rebuild removes stale plan")
 
 
 func redraw(ui):
@@ -169,23 +255,29 @@ func test_panel():
 	ui.click(ui.tile(10).position + Vector2(55, 94))
 	await redraw(ui)
 	check(ui.dialog == "production", "occupied footer")
-	press(ui, ["shift", "木香", -1])
+	press(ui, ["shift", "炊饭", -1])
 	await redraw(ui)
-	check(p.plans[10].order[0] == "木香", "move recipe")
-	press(ui, ["pin", "木香"])
+	check(p.plans[10].order[0] == "炊饭", "move recipe")
+	press(ui, ["pin", "炊饭"])
 	await redraw(ui)
-	check(p.plans[10].fixed == "木香", "pin")
-	press(ui, ["enable", "木香"])
+	check(p.plans[10].fixed == "炊饭", "pin")
+	press(ui, ["enable", "炊饭"])
 	await redraw(ui)
-	check(not p.plans[10].fixed and "木香" in p.plans[10].disabled, "disable pinned")
+	check(not p.plans[10].fixed and "炊饭" in p.plans[10].disabled, "disable pinned")
 	press(ui, ["pause"])
 	await redraw(ui)
-	press(ui, ["limit", "香火", 5])
+	press(ui, ["limit", "熟食", 5])
 	await redraw(ui)
 	check(p.plans[10].paused and p.plans[10].limit == 5, "pause and limit")
 	press(ui, ["move"])
 	ui.click(ui.tile(13).get_center())
-	check(g.buildings[13] == "制香坊" and p.plans[13].paused, "relocate via panel")
+	check(g.buildings[13] == "厨房" and p.plans[13].paused, "relocate via panel")
+	ui.click(ui.tile(15).get_center())
+	await redraw(ui)
+	press(ui, ["pin", "五谷供奉"])
+	await redraw(ui)
+	check(p.plans[15].fixed == "五谷供奉", "last altar row clickable")
+	ui.dismiss()
 	ui.click(ui.INVENTORY.get_center())
 	await redraw(ui)
 	press(ui, ["reserve", "木材", 1])
@@ -195,14 +287,23 @@ func test_panel():
 	press(ui, ["basic", 2])
 	await redraw(ui)
 	press(ui, ["done"])
-	check(p.reserve["木材"] == 1 and p.targets["野果"] == 5 and not p.basic[2], "stock policy")
+	check(p.reserve["木材"] == 1 and p.targets["野果"] == 5 and p.basic[2], "stock policy")
 	ui.click(ui.tile(11).get_center())
+	ui.click(ui.choice_rect(0).get_center())
 	check(ui.dialog == "spend" and g.stock["木材"] == 3, "protected spend confirm")
 	ui.click(ui.CANCEL.get_center())
 	check(g.stock["木材"] == 3 and not g.buildings[11], "cancel without side effects")
 	ui.click(ui.tile(11).get_center())
+	ui.click(ui.choice_rect(0).get_center())
 	ui.click(ui.CONFIRM.get_center())
-	check(g.stock["木材"] == 0 and g.buildings[11] == "制香坊", "manual spend confirmed")
+	check(g.stock["木材"] == 0 and g.buildings[11] == "厨房", "manual spend confirmed")
+	g.stock["木材"] = 3
+	ui.click(ui.tile(11).get_center())
+	await redraw(ui)
+	press(ui, ["rebuild"])
+	ui.click(ui.choice_rect(1).get_center())
+	ui.click(ui.CONFIRM.get_center())
+	check(g.buildings[11] == "酿酒坊" and "果酒" in p.plans[11].order, "convert kitchen")
 	ui.click(ui.tile(5).get_center())
 	ui.click(ui.EXTRA.get_center())
 	check(ui.dialog == "production" and ui.plot == 5, "field access")
@@ -221,11 +322,15 @@ func test_panel():
 	check(g.level == 1 and g.stock["灵力"] == 0, "confirmed seal")
 	ui.click(ui.RESET.get_center())
 	ui.click(ui.CONFIRM.get_center())
-	check(ui.game.production.reserve["木材"] == 0 and ui.game.production.basic[2], "clean restart")
+	check(
+		ui.game.production.reserve["木材"] == 0 and not ui.game.production.basic[2], "clean restart"
+	)
 	ui.queue_free()
 
 
 func run():
+	test_offerings()
+	test_materials()
 	test_fallback()
 	test_caps()
 	test_swap()

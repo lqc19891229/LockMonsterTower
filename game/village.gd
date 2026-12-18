@@ -2,13 +2,15 @@ extends RefCounted
 
 const COLS = 5
 const BUILD_COST = 3
-const UPGRADE_COST = [5, 8]
+const ALTAR_STONE = 2
+const UPGRADE_COST = [{"木材": 5, "石材": 1}, {"木材": 8, "石材": 2}]
+const WINE = 2
 const BASE_CAP = 10
 const BASE_POP = 6
 const FOOD = 5
-const RESOURCES = ["木材", "野果", "粮食", "香火", "灵力"]
-const ROWS = [["后山", "采集"], ["村落", "耕种"], ["工坊", "制香"], ["灵境", "聚灵"]]
-const OPTIONS = [["伐木场", "果园"], ["田地", "仓库", "住房", "招妖幡"], ["制香坊"], ["聚灵阵"]]
+const RESOURCES = ["木材", "石材", "野果", "粮食", "灵草", "熟食", "酒水", "灵力"]
+const ROWS = [["后山", "采集"], ["村落", "耕种"], ["工坊", "加工"], ["灵境", "供奉"]]
+const OPTIONS = [["伐木场", "果园", "采石场", "采药棚"], ["田地", "仓库", "住房", "招妖幡"], ["厨房", "酿酒坊"], ["祭坛"]]
 const Recipes = preload("res://data/recipes.gd")
 const Production = preload("res://game/production.gd")
 const STORE = [10, 20, 40]
@@ -19,12 +21,12 @@ const COSTS = [10, 15, 20, 25, 30]
 const VOICE = ["塔底传来微弱的鼾声……", "小的们，本王醒啦！", "看见了！是咱们的村子。", "再加把劲，锁链松了。", "只剩最后一层了！", "哈哈哈，本王回来了！"]
 const YAO = ["野猪妖", "兔子精", "狸猫妖", "狐狸精", "黑熊精", "松鼠妖", "小鼠精", "白蛇精"]
 const FUR = ["bd795b", "f5e4ce", "bb7f49", "ec7945", "765347", "d4914c", "93abb8", "85cca0"]
-const JOB = ["伐木场", "田地", "制香坊", "聚灵阵", "伐木场", "果园", "制香坊", "聚灵阵"]
+const JOB = ["伐木场", "田地", "酿酒坊", "祭坛", "采石场", "果园", "厨房", "采药棚"]
 const HELPERS = {"仓库": 5, "住房": 1, "招妖幡": 3}
 const BONUS = {"仓库": 5, "住房": 1, "招妖幡": 1}
-const OPENING = {0: "伐木场", 1: "果园", 5: "田地", 10: "制香坊", 15: "聚灵阵"}
+const OPENING = {0: "伐木场", 1: "果园", 5: "田地", 10: "厨房", 15: "祭坛"}
 
-var stock = {"木材": 3, "野果": 0, "粮食": 0, "香火": 0, "灵力": 0}
+var stock = {}
 var buildings = []
 var tiers = []
 # -1 表示无人。每只小妖有独立编号，允许多只同种小妖同时在场。
@@ -36,13 +38,16 @@ var waiting = []
 var candidates = []
 var level = 0
 var turns = 0
-var message = "点手牌再点建筑入驻。去后山采果，或点村落空地建招妖幡。"
+var message = "派小妖去果园，狐狸精去祭坛。点后山采集，再点灵境供奉。"
 var last_row = -1
 var active = []
 var production
 
 
 func _init():
+	for key in RESOURCES:
+		stock[key] = 0
+	stock["木材"] = 3
 	for i in range(ROWS.size() * COLS):
 		buildings.append(OPENING.get(i, ""))
 		tiers.append(0)
@@ -139,22 +144,42 @@ func move_building(source, target):
 	return true
 
 
+func build_cost(b):
+	var cost = {"木材": BUILD_COST}
+	if b == "祭坛":
+		cost["石材"] = ALTAR_STONE
+	return cost
+
+
+func pay_materials(cost):
+	for key in cost:
+		if stock[key] < cost[key]:
+			message = (
+				"还缺 %d %s，先去后山%s。"
+				% [cost[key] - stock[key], key, "建采石场采石" if key == "石材" else "采集"]
+			)
+			return false
+	for key in cost:
+		stock[key] -= cost[key]
+	return true
+
+
 func build(i, b):
 	if won() or i < 0 or i >= slots.size() or b not in OPTIONS[i / COLS] or buildings[i] == b:
 		return false
-	if stock["木材"] < BUILD_COST:
-		message = "木材不足，还缺 %d，先去后山采集。" % (BUILD_COST - stock["木材"])
+	var cost = build_cost(b)
+	if not pay_materials(cost):
 		return false
 	var old = buildings[i]
 	var old_tier = tiers[i]
 	buildings[i] = b
 	tiers[i] = 0
-	stock["木材"] -= BUILD_COST
 	var error = capacity_error()
 	if error:
 		buildings[i] = old
 		tiers[i] = old_tier
-		stock["木材"] += BUILD_COST
+		for key in cost:
+			stock[key] += cost[key]
 		message = error
 		return false
 	production.plans[i] = Production.new_plan(b)
@@ -168,11 +193,8 @@ func build(i, b):
 func upgrade(i):
 	if won() or i < COLS or i >= COLS * 2 or not buildings[i] or tiers[i] >= 2:
 		return false
-	var cost = UPGRADE_COST[tiers[i]]
-	if stock["木材"] < cost:
-		message = "升级还缺 %d 木材，先去后山采集。" % (cost - stock["木材"])
+	if not pay_materials(UPGRADE_COST[tiers[i]]):
 		return false
-	stock["木材"] -= cost
 	tiers[i] += 1
 	message = (
 		"%s已升至 %d 级，%s。"
@@ -236,18 +258,20 @@ func settle_waiting():
 		message += " %s 已入村。" % YAO[kind]
 
 
-func recruitment_error(i):
+func recruitment_error(i, with_wine = false):
 	if won() or i < 0 or i >= slots.size() or buildings[i] != "招妖幡":
 		return "需要先建招妖幡。"
 	if kinds.size() >= pop_limit():
 		return "人口已满，先建造或升级住房。"
 	if stock["粮食"] + stock["野果"] < FOOD:
-		return "需 5 份食物，可混用粮食和野果。"
+		return "需 5 粮食或野果，可混用。"
+	if with_wine and stock["酒水"] < WINE:
+		return "还需 %d 酒水" % (WINE - stock["酒水"])
 	return ""
 
 
-func offer(i):
-	var error = recruitment_error(i)
+func offer(i, with_wine = false):
+	var error = recruitment_error(i, with_wine)
 	if error:
 		message = error
 		return []
@@ -258,26 +282,34 @@ func offer(i):
 		ordinary.shuffle()
 		rare.shuffle()
 		candidates = ordinary + rare
-	var result = candidates.slice(0, PICKS[tiers[i]] + worker_bonus(i))
+	var count = PICKS[tiers[i]] + worker_bonus(i)
+	if with_wine:
+		return candidates.slice(4, 4 + count)
+	var result = candidates.slice(0, count)
 	if tiers[i] == 2:
 		result[-1] = candidates[4]
 	return result
 
 
-func payment(fruit_first):
+func payment(fruit_first, with_wine = false):
 	var fruit = mini(FOOD, stock["野果"]) if fruit_first else maxi(0, FOOD - stock["粮食"])
-	return {"野果": fruit, "粮食": FOOD - fruit}
+	var cost = {"野果": fruit, "粮食": FOOD - fruit}
+	if with_wine:
+		cost["酒水"] = WINE
+	return cost
 
 
-func recruit(i, kind, fruit_first = false):
-	if kind not in offer(i):
+func recruit(i, kind, fruit_first = false, with_wine = false):
+	if kind not in offer(i, with_wine):
 		return false
-	var cost = payment(fruit_first)
+	var cost = payment(fruit_first, with_wine)
 	for k in cost:
 		stock[k] -= cost[k]
 	add_unit(kind)
 	candidates.clear()
 	message = "%s 加入村庄，消耗 %d 粮食、%d 野果。" % [YAO[kind], cost["粮食"], cost["野果"]]
+	if with_wine:
+		message += "另用 %d 酒水。" % WINE
 	return true
 
 
@@ -303,7 +335,7 @@ func unseal():
 	if won():
 		return
 	if stock["灵力"] < COSTS[level]:
-		message = "还差 %d 灵力。后山采果，工坊制香，再去灵境聚灵。" % (COSTS[level] - stock["灵力"])
+		message = "还差 %d 灵力。在祭坛直接供奉野果、粮食、灵草、熟食或酒水。" % (COSTS[level] - stock["灵力"])
 		return
 	stock["灵力"] -= COSTS[level]
 	level += 1

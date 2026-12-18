@@ -98,26 +98,44 @@ func portrait(x, y, id, r):
 		poly(x, y, [-4, 7, 4, 7, 0, 12], "3a2b27", s)
 
 
-func symbol(x, y, id):
-	match id:
-		0:
+func symbol(x, y, resource):
+	match resource:
+		"木材":
 			for i in range(2):
 				line(x - 9, y + i * 10 - 2, x + 8, y + i * 10 - 9, "b9774b", 10)
 				dot(x - 9, y + i * 10 - 2, 5, "f1c688")
 				dot(x - 9, y + i * 10 - 2, 2, "ad6a42")
-		1:
+		"野果":
 			dot(x - 4, y + 2, 10, "f19051")
 			dot(x + 5, y + 5, 8, "d85838")
 			line(x, y - 6, x + 3, y - 14, "a9c875", 3)
 			poly(x, y, [0, -9, -11, -14, -8, -6, 0, -5], "9aba66")
 			dot(x - 7, y - 1, 2, "fff0b3")
-		2:
+		"粮食":
+			wheat(x, y)
+		"石材":
+			poly(x, y, [-15, 6, -9, -8, 4, -13, 14, -3, 12, 10, -5, 13], "899ba6")
+			poly(x, y, [-15, 6, -9, -8, 4, -13, 0, 3], "d4dcd6")
+			poly(x, y, [0, 3, 14, -3, 12, 10, -5, 13], "63768a")
+		"灵草":
+			line(x - 3, y + 14, x + 4, y - 10, "ace387", 3)
+			poly(x, y, [0, 6, -11, 1, -14, -10, -4, -6], "65be86")
+			poly(x, y, [0, 7, 5, -3, 15, -5, 10, 4], "a6d767")
+			poly(x, y, [2, -4, 0, -11, 8, -16, 7, -8], "cff7a1")
+		"熟食":
 			for d in [-1, 0, 1]:
-				line(x, y + 5, x + d * 8, y - 13, "fbc879", 2)
-				dot(x + d * 8, y - 13, 2, "ff7852")
-			poly(x, y, [-13, 0, 13, 0, 8, 10, -8, 10], "ba8a67")
-			line(x - 13, y, x + 13, y, "f1c081", 3)
-		3:
+				dot(x + d * 6, y - 3 + abs(d) * 2, 7, "fff0cb")
+			dot(x + 4, y - 6, 3, "de7842")
+			poly(x, y, [-14, 0, 14, 0, 8, 11, -8, 11], "c5684a")
+			line(x - 13, y, x + 13, y, "fbc879", 3)
+			line(x - 7, y + 12, x + 7, y + 12, "e8b67e", 3)
+		"酒水":
+			dot(x, y + 3, 12, "b07653")
+			box(Rect2(x - 6, y - 12, 12, 9), "cb9062", 2)
+			line(x - 8, y - 12, x + 8, y - 12, "e85746", 5)
+			poly(x, y, [-7, 3, 0, -4, 7, 3, 0, 10], "ffcc73")
+			dot(x, y + 3, 3, "b54a37")
+		"灵力":
 			poly(x, y, [0, -17, 11, 0, 6, 12, 0, 15, -9, 10, -11, 1], "5ccfc7")
 			poly(x, y, [0, -13, 5, 2, -1, 9, -5, 3], "e7fff0")
 
@@ -149,7 +167,7 @@ func hut(x, y, row, building):
 		for j in [-1, 1]:
 			dot(x + 11 * j, y - 6, 15, "71994d")
 		dot(x, y - 16, 15, "92b862")
-		symbol(x, y - 6, 1)
+		symbol(x, y - 6, "野果")
 		return
 	var accent = TONES[row]
 	box(Rect2(x - 22, y - 6, 44, 29), "c58050", 3)
@@ -164,7 +182,8 @@ func hut(x, y, row, building):
 		for j in [-1, 0, 1]:
 			box(Rect2(x + 15 * j - 7, y + 2, 14, 18), "d9a35f", 1, "643f29", 2)
 	elif building != "住房":
-		symbol(x, y - 7, row)
+		var recipe = Village.Recipes.BUILDINGS[building][0]
+		symbol(x, y - 7, Village.Recipes.BOOK[recipe].product)
 
 
 func tower(x, y, level):

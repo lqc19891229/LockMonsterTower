@@ -4,7 +4,8 @@ const Recipes = preload("res://data/recipes.gd")
 # 一座建筑一种产品。0 表示不设生产目标，最低保留量默认为 0。
 var reserve = {}
 var targets = {}
-var basic = []
+# 默认仅开启无消耗的基础行动，避免抢走加工和组合供奉的原料。
+var basic = [true, true, false, false]
 var plans = []
 
 
@@ -12,8 +13,6 @@ func _init(resources, buildings):
 	for key in resources:
 		reserve[key] = 0
 		targets[key] = 0
-	for row in Recipes.BASIC:
-		basic.append(true)
 	for b in buildings:
 		plans.append(new_plan(b))
 
@@ -173,6 +172,7 @@ func simulate(game, row):
 		"stock": stock,
 		"active": fired,
 		"label": label,
+		"delta": delta,
 		"possible": not delta.is_empty(),
 		"details": details,
 		"base": "  ".join(base_log) if basic[row] else "已关闭"
