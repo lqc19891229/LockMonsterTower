@@ -26,6 +26,16 @@ var speed_controls:=[]
 var tools:=[]
 var plan_tools:=[]
 var plan_button:Button
+var reroll:Button
+var journal:Control
+var book_title:Label
+var book_button:Button
+var boon_label:Label
+var goal_label:Label
+var order_rows:=[]
+var stock_buttons:=[]
+var boon_buttons:=[]
+var recipe_buttons:=[]
 var layout_parent:Control
 var plan_window:Control
 var plan_status:Label
@@ -81,6 +91,7 @@ func _ready() -> void:
 	reset.confirmed.connect(_new_game)
 	reset.canceled.connect(func():speed=reset_speed)
 	_plan_window()
+	_journal()
 	if save_enabled: get_tree().auto_accept_quit=false
 	_refresh()
 	if fresh: _open_plans()
@@ -151,7 +162,7 @@ func _header() -> void:
 		var x:=213+i*134
 		_panel(x,17,2,44,Color("4d5146"))
 		_pic(x+10,21,36,36,art.icons[i])
-		_text(x+54,8,76,26,C.ITEMS[i],15,PALE)
+		_text(x+54,8,76,26,"食物合计" if i==C.FOOD else C.ITEMS[i],15,PALE)
 		stock_labels.append(_text(x+54,32,80,35,"",22,GOLD))
 	for i in 4:
 		var v:int=[0,1,2,4][i]
@@ -162,11 +173,11 @@ func _header() -> void:
 func _sidebar() -> void:
 	_panel(1104,81,336,819,INK)
 	_panel(1104,81,3,819,LINE)
-	_text(1129,98,285,34,"山中小报",22,GOLD)
+	book_button=_button(1128,95,288,40,"",_open_book,BROWN,17)
 	stats=_text(1129,140,295,57,"",17)
 	fire=_text(1129,200,298,31,"",16,GOLD)
 	_panel(1128,244,288,2,LINE)
-	_text(1129,254,282,37,"接通灵脉",20,GOLD)
+	goal_label=_text(1129,254,282,37,"接通灵脉",20,GOLD)
 	hint=_text(1129,292,295,32,"",16,PALE)
 	quest=_button(1128,338,288,46,"",_offer,PLUM)
 	_panel(1128,405,288,2,LINE)
@@ -174,7 +185,11 @@ func _sidebar() -> void:
 	detail=_text(1204,434,215,50,"",22,GOLD)
 	desc=_text(1129,503,290,82,"",16,LIGHT)
 	desc.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	extra=_text(1129,592,290,82,"",16,PALE)
+	extra=_text(1129,593,290,88,"",15,PALE)
+	for i in 3:
+		var b:=_button(1128,493+i*34,288,32,"",_toggle_recipe.bind(i),PINE,15)
+		b.tooltip_text="点击切换。已开始的批次会完成，新批次轮流执行能开工的配方。"
+		recipe_buttons.append(b)
 	sub=_button(1128,688,62,46,"−",_assign.bind(-1),PINE,24)
 	add=_button(1353,688,62,46,"＋",_assign.bind(1),PINE,23)
 	crew=_text(1190,686,162,49,"",17,LIGHT,true)
@@ -185,11 +200,11 @@ func _sidebar() -> void:
 func _dock() -> void:
 	_panel(0,720,1104,180,INK)
 	_panel(0,720,1104,3,LINE)
-	note=_text(17,726,528,33,"",16,GOLD)
-	for i in Plans.MILESTONES.size():
-		plan_tools.append(_button(549+i*124,726,118,33,"",_use_plan.bind(i),BROWN,16))
+	note=_text(15,866,545,31,"",15,GOLD)
+	for i in Plans.MILESTONES.size()+1:
+		plan_tools.append(_button(13+i*101,726,96,33,"",_use_plan.bind(i),BROWN,16))
 	plan_button=_button(922,726,170,33,"",_open_plans,PLUM,16)
-	plan_button.tooltip_text="开村、首次建成 2 种和 4 种建筑时各选一次。仓库、祭坛和道路除外。"
+	plan_button.tooltip_text="开局两选，妖望 1、2、3、5、7、9 各选一次。10 级解锁破封祭坛。"
 	for i in range(1,C.ROAD+1):
 		var x:=13+(i-1)*99
 		var b:=_button(x,763,94,101,"",_tool.bind(i),PINE)
@@ -198,7 +213,7 @@ func _dock() -> void:
 		_pic(x+18,765,57,66,ImageTexture.create_from_image(art.buildings[i]))
 		_text(x,831,94,28,C.BUILDINGS[i].name,16,LIGHT,true)
 	tools.append(_button(1003,763,89,101,"拆除",_tool.bind(0),PLUM,17))
-	tooltip_l=_text(13,866,1081,31,"中键拖动地图   ·   滚轮缩放   ·   左键放置或查看   ·   右键取消   ·   空格暂停",15,PALE)
+	tooltip_l=_text(565,866,530,31,"中键拖动地图   ·   滚轮缩放   ·   左键放置或查看   ·   右键取消   ·   空格暂停",15,PALE)
 
 func _plan_window() -> void:
 	plan_window=Control.new()
@@ -212,22 +227,23 @@ func _plan_window() -> void:
 	_text(204,168,52,52,"图",29,GOLD,true)
 	_text(274,160,410,44,"桃源村 · 营造图纸",28,GOLD)
 	plan_status=_text(275,201,750,28,"",16,PALE)
+	reroll=_button(908,170,170,44,"",_reroll,PINE,16)
 	defer_button=_button(1090,170,144,44,"稍后再选  Esc",_close_plans,BROWN,16)
 	for i in 3:
 		var x:=204+i*350
 		var button:=_button(x,251,330,409,"",_choose_plan.bind(i),Color("2c4645"))
 		var label:=_text(x+13,267,304,28,"",16,PALE,true)
-		_panel(x+88,307,154,130,Color("24393b"))
-		_panel(x+88,435,154,2,LINE)
-		var icon:=_pic(x+117,313,96,112,null)
-		var title:=_text(x+10,448,310,42,"",25,GOLD,true)
-		var desc_l:=_text(x+5,493,320,36,"",16,LIGHT,true)
+		_panel(x+88,300,154,106,Color("24393b"))
+		_panel(x+88,404,154,2,LINE)
+		var icon:=_pic(x+123,302,84,98,null)
+		var title:=_text(x+10,407,310,40,"",25,GOLD,true)
+		var desc_l:=_text(x+5,447,320,90,"",16,LIGHT,true)
 		var cost:=_text(x+7,540,316,28,"",16,PALE,true)
 		_panel(x+39,593,252,46,PLUM)
 		_text(x+39,593,252,46,"习得图纸",18,LIGHT,true)
 		cards.append({"button":button,"title":title,"icon":icon,"label":label,"desc":desc_l,"cost":cost})
-	_text(204,676,1030,31,"三选一  ·  习得后可在本局反复建造，选址时才扣除建材。",17,GOLD,true)
-	_text(204,711,1030,28,"开村、首次建成 2 种和 4 种建筑时各获得一次机会。仓库、祭坛和道路不计入。",15,PALE,true)
+	_text(204,676,1030,31,"每轮可免费换一批。建筑默认开启第一项配方，完工后可在右侧调整。",17,GOLD,true)
+	_text(204,711,1030,28,"开村可选两次。妖望 1、2、3、5、7、9 级各加一次，最后两轮优先出现服务和妖术。",15,PALE,true)
 	plan_window.hide()
 	layout_parent=self
 
@@ -235,7 +251,9 @@ func _open_plans() -> void:
 	if sim.plans.available()<=0 or reset.visible: return
 	board.dragging=false
 	board.hover=C.NONE
-	plan_status.text="第 %d / %d 轮     ·     剩余 %d 次选择     ·     村落已暂停" % [
+	reroll.disabled=sim.plans.rerolls>0
+	reroll.text="本轮已换" if reroll.disabled else "免费换一批"
+	plan_status.text=("高级图纸  ·  " if sim.plans.advanced() else "")+"第 %d / %d 轮     ·     剩余 %d 次选择     ·     村落已暂停" % [
 		sim.plans.learned.size()+1,Plans.MILESTONES.size(),sim.plans.available()]
 	for i in cards.size():
 		var k:int=sim.plans.offer[i]
@@ -246,7 +264,10 @@ func _open_plans() -> void:
 				card.label.text=Plans.LABELS[j]+("   ·   %d 岗位" % b.slots if b.slots else "   ·   无需派工")
 		card.icon.texture=ImageTexture.create_from_image(art.buildings[k])
 		card.title.text=b.name
-		card.desc.text=b.desc
+		card.desc.text=C.summary(k)
+		card.button.tooltip_text=b.desc
+		if b.has("land"): card.label.text+="   ·   "+C.LAND[b.land]
+		if k==C.PADDY: card.label.text+="   ·   需沃土"
 		card.cost.text="造价    "+C.cost_text(b.cost)
 	plan_window.show()
 	_refresh()
@@ -265,7 +286,95 @@ func _choose_plan(index:int) -> void:
 	_refresh()
 	_save()
 
+func _journal() -> void:
+	journal=Control.new()
+	_place(journal,Rect2(0,0,1440,900))
+	layout_parent=journal
+	_panel(0,0,1440,900,Color("0e1926a8"))
+	_panel(107,43,1226,814,LINE)
+	_panel(110,46,1220,808,INK)
+	book_title=_text(145,63,1010,44,"",24,GOLD)
+	_button(1160,64,134,42,"返回  Esc",_close_book,BROWN)
+	_panel(145,124,1150,2,LINE)
+	_text(145,139,450,34,"大王的嘱托  ·  每项首次达成加 1 妖望",18,GOLD)
+	for i in Plans.ORDERS.size():
+		order_rows.append(_text(145+(i/7)*240,182+i%7*29,235,29,"",16))
+	_text(660,139,630,34,"村落基石  ·  妖望 3 和 7 级各选一次",18,GOLD)
+	boon_label=_text(660,178,637,33,"",16,PALE)
+	for i in 3:
+		boon_buttons.append(_button(660,220+i*51,632,44,"",_bless.bind(i),PINE,16))
+	_panel(145,399,1150,2,LINE)
+	_text(145,412,1150,35,"山货仓库    ·    点物资献祭 3 份，右侧数字为所得灵能。欢悦用于延长妖火，灵能用于破封。",17,GOLD)
+	for i in C.ITEMS.size():
+		stock_buttons.append(_button(145+(i%5)*232,461+(i/5)*46,222,39,"",_give.bind(i),PINE,16))
+	layout_parent=self
+	journal.hide()
+
+func _open_book() -> void:
+	board.dragging=false
+	board.hover=C.NONE
+	journal.show()
+	_refresh_book()
+	_refresh()
+
+func _close_book() -> void:
+	journal.hide()
+	_refresh()
+
+func _refresh_book() -> void:
+	var plans=sim.plans
+	book_title.text="桃源村志    ·    妖望 %d / 10     灵能 %d / 30     欢悦 %d     已探 %d 格" % [
+		plans.fame(),sim.stock[C.POWER],sim.stock[C.JOY],sim.map.seen.count(1)]
+	for i in order_rows.size():
+		var done:bool=i in plans.marks
+		order_rows[i].text=("已达  " if done else "待办  ")+Plans.ORDERS[i]
+		order_rows[i].add_theme_color_override("font_color",PALE if done else LIGHT)
+	var names:=[]
+	for id in plans.blessings: names.append(Plans.BOONS[id])
+	boon_label.text="已选    "+("、".join(names) if names.size() else "暂无")
+	var offer:Array=plans.blessing_offer()
+	for i in 3:
+		var button:Button=boon_buttons[i]
+		button.disabled=offer.is_empty()
+		button.visible=i<(plans.blessings.size() if offer.is_empty() else offer.size())
+		if button.visible:
+			var id:int=plans.blessings[i] if offer.is_empty() else offer[i]
+			button.text=("%s    %s    ·    %s" % ["生效中" if offer.is_empty() else "选择",Plans.BOONS[id],Plans.EFFECTS[id]])
+	for i in stock_buttons.size():
+		var button:Button=stock_buttons[i]
+		var count:int=sim.stock[i]
+		var special:bool=i in [C.POWER,C.JOY]
+		button.disabled=count<3 or special
+		var gain:int=3*C.value(i)+(2 if 5 in plans.blessings else 0)
+		button.text="%s  %d" % [C.ITEMS[i],count]+("" if special else "     +%d 灵能" % gain)
+		button.tooltip_text="开饭时自动食用" if i in C.EDIBLE else ""
+		if i==C.JOY: button.tooltip_text="每次添柴消耗 1 欢悦，额外燃烧 10 秒"
+
+func _bless(index:int) -> void:
+	var offer:Array=sim.plans.blessing_offer()
+	if index>=offer.size() or not sim.plans.bless(offer[index]): return
+	_refresh_book()
+	_refresh()
+	_save()
+
+func _give(id:int) -> void:
+	if sim.sacrifice(id):
+		_refresh_book()
+		_refresh()
+		_save()
+
+func _toggle_recipe(index:int) -> void:
+	if sim.toggle(board.selected,index): _refresh()
+
+func _reroll() -> void:
+	if sim.plans.refresh():
+		_open_plans()
+		_save()
+
 func _use_plan(index:int) -> void:
+	if index==Plans.MILESTONES.size():
+		_tool(C.SEAL)
+		return
 	if index<sim.plans.learned.size(): _tool(sim.plans.learned[index])
 
 func _refresh_plans() -> void:
@@ -275,14 +384,15 @@ func _refresh_plans() -> void:
 	if count>0:
 		plan_button.text="选图纸  ·  %d 次" % count
 	elif known<Plans.MILESTONES.size():
-		plan_button.text="下轮图纸  %d / %d 种" % [sim.plans.completed.size(),Plans.MILESTONES[known]]
+		plan_button.text="下轮妖望  %d / %d" % [sim.plans.fame(),Plans.MILESTONES[known]]
 	else:
 		plan_button.text="图纸已选齐"
 	for i in plan_tools.size():
 		var button:Button=plan_tools[i]
-		button.visible=i<known
-		if i<known:
-			var kind:int=sim.plans.learned[i]
+		var seal:bool=i==Plans.MILESTONES.size()
+		button.visible=sim.plans.is_open(C.SEAL) if seal else i<known
+		if button.visible:
+			var kind:int=C.SEAL if seal else sim.plans.learned[i]
 			var b:Dictionary=C.BUILDINGS[kind]
 			if button.text!=b.name:
 				button.text=b.name
@@ -333,7 +443,8 @@ func _assign(n:int) -> void:
 	_refresh()
 
 func _offer() -> void:
-	sim.deliver()
+	var success:bool=sim.rescue() if sim.restored else sim.deliver()
+	if success: _save()
 	_refresh()
 
 func _icon(k:int) -> void:
@@ -349,6 +460,8 @@ func _inspect() -> void:
 	crew.text=""
 	extra.text=""
 	demo.hide()
+	desc.show()
+	for button in recipe_buttons: button.hide()
 	if t>=0:
 		_icon(t if t else C.SCAFFOLD)
 		detail.text="建造 · "+C.BUILDINGS[t].name if t else "拆除"
@@ -364,7 +477,7 @@ func _inspect() -> void:
 			return
 		var k:int=sim.map.tile(p)
 		detail.text="泥土路" if has_road else C.LAND[k]
-		desc.text=C.BUILDINGS[C.ROAD].desc if has_road else ["可以在这里营造建筑。","在 7 格内建伐木场，派小妖砍树。","在 7 格内建采石场，派小妖开矿。","可建农田，持续种植粮食。","在 7 格内建采集营地，收获野果。"][k]
+		desc.text=C.BUILDINGS[C.ROAD].desc if has_road else ["可以在这里营造建筑。","在 7 格内建伐木场，派小妖砍树。","在 7 格内建采石场，派小妖开矿。","可建农田，持续种植粮食。","在 7 格内建采集营地，收获野果。","在 11 格内建渔妖小屋，可持续捕捞。"][k]
 		if k in [1,2,4]: extra.text="剩余采集次数  %d" % sim.map.amount[sim.map.index(p)]
 		demo.visible=has_road
 		return
@@ -380,10 +493,21 @@ func _inspect() -> void:
 		if sim.builders()==0: extra.text="没有营造工，请先从其他岗位撤人"
 		return
 	if data.slots==0:
-		if k==C.FIRE: extra.text="1 炭火可燃 40 秒\n无炭火时自动用 1 木材燃 10 秒"
-		if data.has("beds"): extra.text="全村床位  %d / 6" % sim.beds()
+		if k==C.FIRE: extra.text="基础火力  炭火 40 秒，木材 10 秒\n每次添火可消耗 1 欢悦，多燃 10 秒"
+		if data.has("beds"): extra.text="全村床位  %d / %d" % [sim.beds(),sim.people.size()]
 		if k==C.DEPOT: extra.text="已启用仓库  %d 座" % sim.depots().size()
 		return
+	desc.hide()
+	var recipes:Array=C.RECIPES[k]
+	for i in recipes.size():
+		var button:Button=recipe_buttons[i]
+		button.show()
+		var on:bool=(b.enabled & (1<<i))!=0
+		var r:Dictionary=recipes[i]
+		button.text=("开   " if on else "关   ")+C.recipe_text(r)
+		button.add_theme_color_override("font_color",GOLD if on else Color("adbab4"))
+		var source:String="原料库存 %d   " % sim.stock[r.input] if r.input>=0 else ""
+		button.tooltip_text=source+"成品库存 %d   每批 %.1f 秒\n点击切换，当前批次会完成。多项开启时轮流生产。" % [sim.stock[r.out],r.time/4.0]
 	var n:int=sim.assigned(p)
 	crew.text="在岗  %d / %d" % [n,data.slots]
 	add.show()
@@ -394,27 +518,39 @@ func _inspect() -> void:
 	for i in sim.people.size():
 		var w:Dictionary=sim.people[i]
 		if w.job==p:
-			details.append(C.PEOPLE[i]+"  ·  "+("赶路" if not w.route.is_empty() else w.note))
+			var activity:String="赶路" if not w.route.is_empty() else w.note
+			if w.action in ["fetch","work","return"]:
+				activity+=" · "+C.ITEMS[recipes[w.recipe].out]
+			details.append(C.PEOPLE[i]+"  ·  "+activity)
 	extra.text="点 + 分派小妖" if n==0 else "\n".join(details)
 
 func _refresh() -> void:
 	board.refresh()
 	_refresh_plans()
 	var elapsed:int=sim.ticks/4
-	time_l.text="%02d:%02d  ·  %s" % [elapsed/60,elapsed%60,"暂停" if speed==0 or plan_window.visible else "%d×" % speed]
+	time_l.text="%02d:%02d  ·  %s" % [elapsed/60,elapsed%60,"暂停" if speed==0 or plan_window.visible or journal.visible else "%d×" % speed]
 	for i in 6:
 		stock_labels[i].text=str(sim.stock[i])
+	var meals:=0
+	for id in C.EDIBLE: meals+=sim.stock[id]
+	stock_labels[C.FOOD].text=str(meals)
 	for i in 4:
 		speed_controls[i].disabled=speed==[0,1,2,4][i]
 	for i in tools.size():
 		var k:int=(i+1)%(C.ROAD+1)
 		tools[i].disabled=board.tool==k
-	stats.text="小妖  6     营造队  %d     在岗  %d\n床位  %d / 6          饥饿  %d" % [sim.builders(),6-sim.builders(),sim.beds(),sim.hungry]
+	var total:int=sim.people.size()
+	book_button.text="村志 · 仓库    妖望 %d/10" % sim.plans.fame()+("   选基石" if not sim.plans.blessing_offer().is_empty() else "")
+	stats.text="小妖  %d     营造队  %d     在岗  %d\n床位  %d / %d          饥饿  %d" % [total,sim.builders(),total-sim.builders(),sim.beds(),total,sim.hungry]
 	fire.text="妖火可燃 %d 秒    ·    %d 秒后开饭" % [ceili(sim.heat/4.0),60-elapsed%60]
 	hint.text="木板 %d / 8       砖块 %d / 6" % [sim.stock[3],sim.stock[4]]
 	var goal:String=sim.objective()
-	quest.disabled=goal!="点亮灵脉"
-	quest.text="灵脉已接通" if sim.restored else ("点亮灵脉" if not quest.disabled else "等待供奉条件")
+	goal_label.text="解除封印" if sim.restored else "接通灵脉"
+	quest.disabled=goal not in ["点亮灵脉","破封救大王"]
+	quest.text=goal if not quest.disabled else "等待供奉条件"
+	if sim.restored:
+		hint.text="灵能 %d / 30      祭坛%s" % [sim.stock[C.POWER],"已建" if sim.built(C.SEAL) else "未建"]
+		if quest.disabled: quest.text="大王已获救" if sim.rescued else "等待破封条件"
 	zoom_label.text="视野  %d%%" % roundi(board.zoom/52.0*100)
 	if sim.last_event!=shown_note:
 		shown_note=sim.last_event
@@ -431,11 +567,11 @@ func _refresh() -> void:
 	if board.tool>0 and sim.map.inside(board.hover) and notice_time<4.25:
 		var why:String=sim.allowed(board.hover,board.tool)
 		note.text=why if why else "此处可以建造"+C.BUILDINGS[board.tool].name
-	tooltip_l.text="目标  ·  "+goal+"      ｜      中键平移    滚轮缩放    右键取消    空格暂停"
+	tooltip_l.text="目标  ·  "+goal
 	_inspect()
 
 func _process(delta:float) -> void:
-	if plan_window.visible: return
+	if plan_window.visible or journal.visible: return
 	var scroll:=Input.get_vector("ui_left","ui_right","ui_up","ui_down")
 	if scroll!=Vector2.ZERO and not reset.visible:
 		board.focus_point+=scroll*delta*500/board.zoom
@@ -453,11 +589,15 @@ func _process(delta:float) -> void:
 
 func _unhandled_key_input(e:InputEvent) -> void:
 	if not e.pressed or e.echo: return
+	if journal.visible:
+		if e.keycode==KEY_ESCAPE: _close_book()
+		return
 	if plan_window.visible:
 		if e.keycode==KEY_ESCAPE: _close_plans()
 		return
 	if e.keycode==KEY_SPACE: _speed(previous if not speed else 0)
 	if e.keycode==KEY_ESCAPE: _cancel()
+	if e.keycode==KEY_B: _open_book()
 	if e.keycode==KEY_HOME: board.center_map()
 
 func _ask() -> void:

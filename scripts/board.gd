@@ -39,9 +39,9 @@ func setup(model,artist) -> void:
 	_attach(ground)
 	_attach(selection)
 	_rect(selection,Color("fff4b0"),Color("ffbd5022"))
-	for i in 6:
+	for i in C.PEOPLE.size():
 		var row:=[]
-		for t in [art.faces[i],art.icons[0]]:
+		for t in [art.faces[i%art.faces.size()],art.icons[0]]:
 			var pic:=TextureRect.new()
 			pic.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 			pic.texture=t
@@ -125,6 +125,11 @@ func refresh() -> void:
 			ghost.position=frame.position-Vector2(8,23)*zoom/32.0
 			ghost.size=Vector2(48,56)*zoom/32.0
 	for i in actors.size():
+		if i>=sim.people.size():
+			actors[i][0].hide()
+			actors[i][1].hide()
+			continue
+		actors[i][0].show()
 		var w:Dictionary=sim.people[i]
 		var t:float=sim.carry_time/C.STEP
 		var pos:=Vector2(w.pos)

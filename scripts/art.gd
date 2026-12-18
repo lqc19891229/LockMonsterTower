@@ -17,11 +17,20 @@ func _init() -> void:
 		canvas(18,18)
 		_icon(["log","ore","grain","board","brick","coal"][i])
 		icons.append(ImageTexture.create_from_image(img))
+	for i in range(6,C.ITEMS.size()):
+		canvas(18,18)
+		var tint:String=["d8904b","58d7a9","d18b73","a0afc3","81b454","ee946a","d95451","dc8770"][i%8]
+		oval(9,10,7,6,OUT)
+		oval(9,9,6,5,tint)
+		box(6,6,4,2,"fff2c0")
+		for j in 3:
+			if (i/8)&(1<<j): box(5+j*3,11,2,3,OUT)
+		icons.append(ImageTexture.create_from_image(img))
 	for k in range(C.BUILDINGS.size())+[C.SCAFFOLD]:
 		canvas(48,56)
 		_structure(k)
 		buildings[k]=img
-	for k in 6:
+	for k in 7:
 		for n in 12:
 			canvas(40,48,2048+k*30+n)
 			_feature(k,n)
@@ -85,6 +94,14 @@ func _feature(k:int,n:int) -> void:
 					oval(u,y,1,1,"be3744")
 					dot(u,y-1,"ffc9a1")
 		5:
+			oval(20,32,16,15,"4b8662")
+			oval(20,32,15,13,"367891")
+			oval(20,34,14,10,"55abb4")
+			for x in [10,21,27]: box(x,roll(24,40),6,1,"ace9cc")
+			oval(14,31,4,2,"eb8944")
+			dot(12,31,OUT)
+			tuft(28,42,"336e43")
+		6:
 			for j in 10:
 				oval(roll(6,34),roll(15,44),roll(4,9),roll(3,6),pick(["243c44","2c4949","304e50"]))
 
@@ -118,6 +135,9 @@ func _structure(k:int) -> void:
 			box(4,y,38,4,"66382d")
 			box(4,y,38,2,"eda259")
 		stroke(10,43,33,24,"ffcb7d",2)
+		return
+	if k>=C.HERBAL:
+		_village_house(k)
 		return
 	if k>C.ROAD:
 		_special(k)
@@ -253,6 +273,78 @@ func _special(k:int) -> void:
 			stroke(34,35,34+roundi(8*cos(j*PI/4)),35+roundi(8*sin(j*PI/4)),"ffce76",2)
 		oval(34,35,3,3,"644032")
 
+func _village_house(k:int) -> void:
+	var color:String=["377459","99503b","397589","8b793e","9a4860","b15135","7a4558","764679","475773","af513d","3f8490","ab353d","346469","545394","623d6f","28736f","993040","37355e"][k-C.HERBAL]
+	cottage(24,46,19)
+	roof(24,31,21,11,color)
+	match k:
+		C.HERBAL,C.PADDY,C.ORCHARD:
+			for x in [9,15,33,39]:
+				if k==C.ORCHARD:
+					box(x,34,2,15,"704233")
+					oval(x,33,6,7,"407947")
+					for d in [-2,2]: oval(x+d,34+d,2,2,"ff946b")
+				else:
+					box(x-3,45,7,5,"90452e")
+					tuft(x,43,"467438")
+					tuft(x,41,"bed456")
+					box(x-1,37,3,4,"ffcd34" if k==C.PADDY else "e690d4")
+		C.HUNTER,C.FISHERY:
+			for d in [-1,1]:
+				stroke(24+d*15,48,24-d*11,13,OUT,3)
+				stroke(24+d*15,48,24-d*11,13,"e6aa5f")
+				if k==C.HUNTER:
+					oval(24-d*11,13,2,4,"e0e4cd")
+				else:
+					stroke(24-d*11,13,24-d*15,34,"d9edc0")
+					oval(24-d*15,36,3,6,"82ded1")
+					dot(24-d*15,33,OUT)
+		C.KITCHEN,C.BREW,C.ALCHEMY,C.SMITH:
+			for x in [11,36]:
+				oval(x,43,7,8,OUT)
+				oval(x,42,6,6,color)
+				box(x-6,36,13,3,OUT)
+				box(x-4,36,9,1,"ffcd66")
+				if k==C.BREW: box(x-2,40,5,6,"f8bf66")
+				else:
+					oval(x,36,4,2,"8af8c9" if k==C.ALCHEMY else "ff883b")
+					for j in 3: oval(x+j%2,31-j*4,1,1,"ffe4b6")
+			if k==C.SMITH:
+				stroke(16,30,29,11,OUT,3)
+				stroke(23,9,34,16,"a0baca",5)
+		C.TEMPLE,C.SEAL,C.CIRCLE,C.LAPIDARY:
+			roof(24,20,14,9,color)
+			for x in [10,38]:
+				box(x-2,34,5,16,"ab3832")
+				box(x-3,46,7,4,"e2a54d")
+			var glow:="ffbd48" if k in [C.SEAL,C.TEMPLE] else "6dffea"
+			for j in 11:
+				var w:int=5-absi(5-j)
+				box(24-w,35+j,w*2+1,1,glow)
+			stroke(23,38,23,42,"fff5ce",2)
+			if k==C.SEAL:
+				for d in [-1,1]: stroke(24-14*d,20,24+14*d,43,"efc45e",2)
+		C.SPRING:
+			oval(24,45,20,7,"6b5962")
+			oval(24,44,17,5,"63c5bd")
+			for x in [13,23,32]:
+				stroke(x,42,x+3,36,"cce9ca",2)
+				stroke(x+3,36,x,31,"cce9ca",2)
+		_:
+			for d in [-1,1]:
+				var x:int=24+d*16
+				box(x-1,13,2,36,OUT)
+				box(x-4,14,9,18,color)
+				box(x-3,15,7,2,"ffd365")
+				box(x-2,20,5,5,"ffd365")
+				if k==C.TAVERN: oval(x,41,4,6,"ed5132")
+				if k==C.WEAVER: box(x-5,36,10,13,"eaa9d3")
+			if k==C.STAGE: box(6,45,37,5,"da6142")
+			if k==C.BANNER:
+				box(23,2,3,27,OUT)
+				box(25,3,12,10,"ed5132")
+				box(26,5,6,4,"ffd365")
+
 func _stamp(picture:Image,pos:Vector2i) -> void:
 	surface.blend_rect(picture,Rect2i(Vector2i.ZERO,picture.get_size()),pos)
 
@@ -266,7 +358,7 @@ func bake(s) -> void:
 			var q:=p*SIZE
 			var n:int=absi(hash(Vector3i(x,y,s.map.seed_value)))%12
 			if not s.map.known(p):
-				_stamp(tiles[60+n],q-Vector2i(4,16))
+				_stamp(tiles[72+n],q-Vector2i(4,16))
 				continue
 			surface.fill_rect(Rect2i(q,Vector2i(32,32)),Color("afc55d") if n<5 else Color("abc25d"))
 			_stamp(tiles[n],q-Vector2i(4,16))

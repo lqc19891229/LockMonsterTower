@@ -25,7 +25,7 @@ func clear_land(p:Vector2i) -> bool:
 
 func put(p:Vector2i,kind:int) -> void:
 	land[index(p)]=kind
-	amount[index(p)]=[0,2,10,0,6][kind]
+	amount[index(p)]=[0,2,10,0,6,18][kind]
 
 func generate(map_seed:int) -> void:
 	seed_value=map_seed
@@ -59,6 +59,7 @@ func generate(map_seed:int) -> void:
 				kind=4
 			if d in [Vector2i(-8,0),Vector2i(-7,0),Vector2i(-3,-5),Vector2i(1,-5),Vector2i(7,4),Vector2i(-3,5)]:
 				kind=1
+			if d in [Vector2i(-4,4),Vector2i(6,-2)] or (abs(d.x)>10 and kind==4 and (x+y)%4==0): kind=5
 			put(p,kind)
 			if (abs(d.x)<=9 and abs(d.y)<=6) or Vector2(d.x,d.y*1.34).length()<10.7:
 				seen[index(p)]=1
@@ -85,6 +86,7 @@ func open(p:Vector2i) -> bool:
 	return known(p) and not nav.is_point_solid(p)
 
 func harvest(p:Vector2i) -> void:
+	if tile(p)==5: return
 	amount[index(p)]-=1
 	if amount[index(p)]>0:
 		return
