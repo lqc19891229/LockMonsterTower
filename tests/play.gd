@@ -1,64 +1,90 @@
 extends SceneTree
-const Village=preload("res://scripts/village.gd")
-const C=preload("res://scripts/catalog.gd")
-var s=Village.new(42)
-var count:=0
-var failed:=0
-func check(ok:bool,label:String) -> void:
-	count+=1
-	if not ok:
-		push_error(label)
-		failed+=1
 
-func _initialize() -> void:
-	var seen=s.map.seen.count(1)
-	print("initial cells ",seen)
-	check(seen>200 and seen<4096,"visible area")
-	check(not s.place(Vector2i.ZERO,C.HUT),"block fog")
-	check(not s.place(C.HOME,C.HUT),"block overlap")
-	check(not s.place(Vector2i(32,35),C.FARM),"need soil")
-	var wood:=Vector2i(27,31)
-	var stone:=Vector2i(35,30)
-	var farm:=Vector2i(35,35)
-	for pair in [[wood,C.SAW],[stone,C.MINE],[farm,C.FARM],[Vector2i(32,35),C.HUT],[Vector2i(30,35),C.HUT]]:
-		check(s.place(pair[0],pair[1]),"build "+str(pair))
-	s.advance(12)
-	check(s.beds()==6,"housing")
-	for p in [wood,wood,stone,stone,farm]: check(s.assign(p,1),"assign "+str(p))
-	s.advance(75)
-	print(s.stock.slice(0,6))
-	check(s.stock[0]>10 and s.stock[1]>8 and s.stock[2]>24,"raw goods")
-	check(s.map.seen.count(1)>seen,"open forest")
-	check(s.hungry==0,"feed villagers")
-	check(s.heat>0 and s.stock[5]<2,"automatic fuel")
-	var mill:=Vector2i(30,30)
-	var kiln:=Vector2i(32,30)
-	var coal:=Vector2i(34,30)
-	for pair in [[mill,C.MILL],[kiln,C.KILN],[coal,C.COAL]]:
-		check(s.place(pair[0],pair[1]),"processing plant")
-	s.advance(40)
-	for p in [stone,wood,stone]: check(s.assign(p,-1),"return to construction")
-	for p in [mill,kiln,coal]: check(s.assign(p,1),"process")
-	s.advance(110)
-	print(s.stock.slice(0,6))
-	check(s.stock[3]>=8 and s.stock[4]>=6 and s.stock[5]>0,"processed goods")
-	check(s.deliver() and not s.deliver(),"complete once")
-	check(not s.demolish(C.HOME) and not s.demolish(Vector2i(35,32)),"protected buildings")
-	check(s.demolish(mill) and s.builders()==2,"release staff")
-	check(s.place(Vector2i(33,34),C.ROAD) and s.demolish(Vector2i(33,34)),"road")
-	check(s.plans.learned.is_empty() and not s.rescue(),"no draft required to connect")
-	for i in 10: check(s.sacrifice(C.STONE),"convert basic supplies")
-	check(s.plans.fame()==10 and s.plans.is_open(C.SEAL),"reach level ten with base buildings")
-	check(s.place(Vector2i(34,35),C.SEAL) and not s.rescue(),"must finish altar")
-	s.advance(20)
-	check(s.rescue() and not s.rescue() and s.stock[C.POWER]==0,"complete without drafting a single plan")
-	s=Village.new()
-	s.stock.fill(0)
-	s.advance(75)
-	check(s.heat==0 and s.hungry==6,"shortages")
-	s.stock[0]=1
-	s.stock[2]=6
-	s.advance(1)
-	check(s.heat>0 and s.hungry==0,"recovery")
-	print(count," checks, ",failed," errors")
-	quit(1 if failed else 0)
+const Village = preload("res://game/village.gd")
+const Main = preload("res://ui/main.gd")
+var failures = 0
+
+
+func check(ok, label):
+	if not ok:
+		failures += 1
+		push_error("Failed: " + label)
+
+
+func mouse(screen, point, down, button = MOUSE_BUTTON_LEFT):
+	var e = InputEventMouseButton.new()
+	e.button_index = button
+	e.position = point
+	e.pressed = down
+	screen._input(e)
+
+
+func drag(screen, start, end):
+	mouse(screen, start, true)
+	var motion = InputEventMouseMotion.new()
+	motion.position = end
+	screen._input(motion)
+	mouse(screen, end, false)
+
+
+func _initialize():
+	call_deferred("run")
+
+
+func run():
+	var g = Village.new()
+	check(g.slots.size() == 20 and g.hand.size() == 4, "opening")
+	g.act(3)
+	g.unseal()
+	check(g.turns == 0 and g.level == 0, "no negative resources")
+	g.build(1)
+	g.build(2)
+	check(g.stock["木材"] == 0 and g.slots[2] == -2, "construction costs")
+	g.move_unit(0, 2)
+	check(g.hand.has(0), "no units on land")
+	g.move_unit(0, 0)
+	g.move_unit(1, 1)
+	g.move_unit(0, 1)
+	check(g.slots[0] == 1 and g.slots[1] == 0, "swap")
+	g.act(0)
+	check(g.stock["木材"] == 9, "worker bonus")
+	g.move_unit(0, -1)
+	g.move_unit(2, 0)
+	check(1 in g.hand and 0 in g.hand and 2 not in g.hand, "replace")
+	var ui = Main.new()
+	root.add_child(ui)
+	await process_frame
+	drag(ui, ui.card(0).get_center(), ui.tile(0).get_center())
+	check(ui.game.slots[0] == 0, "drag")
+	mouse(ui, ui.tile(0).get_center(), true, MOUSE_BUTTON_RIGHT)
+	check(ui.game.hand.has(0), "recall")
+	for i in 4:
+		ui.click(ui.card(ui.game.hand.find(i)).get_center())
+		ui.click(ui.tile(i * 5).get_center())
+	check(ui.game.hand.is_empty(), "click to assign")
+	ui.click(ui.tile(6).get_center())
+	check(ui.game.slots[6] == -1, "build via board")
+	for i in 17:
+		for r in [1, 2, 3]:
+			var expected = ui.game.simulate(r)[0]
+			ui.click(ui.row_button(r).get_center())
+			check(expected == ui.game.stock, "preview")
+		if not ui.game.won() and ui.game.stock["灵力"] >= Village.COSTS[ui.game.level]:
+			ui.click(ui.SEAL.get_center())
+		if ui.game.won():
+			break
+	await process_frame
+	check(ui.game.won() and ui.game.hand.size() == 4, "win without cheats")
+	check(ui.game.stock["灵力"] == 2 and ui.game.turns == 51, "carry and consume all five costs")
+	var old = ui.game.turns
+	ui.click(ui.row_button(0).get_center())
+	check(old == ui.game.turns, "win lock")
+	ui.click(ui.RESET.get_center())
+	await process_frame
+	ui.click(ui.CANCEL.get_center())
+	check(ui.game.won(), "cancel restart")
+	ui.click(ui.RESET.get_center())
+	ui.click(ui.CONFIRM.get_center())
+	check(ui.game.turns == 0 and ui.game.level == 0, "restart")
+	print("Village smoke test failures: ", failures)
+	quit(failures)

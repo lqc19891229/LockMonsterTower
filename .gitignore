@@ -1,4 +1,4 @@
 .godot/
-export/
 *.tmp
-.DS_Store
+*.pck
+build/
