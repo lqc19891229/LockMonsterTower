@@ -9,21 +9,8 @@ const FOOD = 5
 const RESOURCES = ["木材", "野果", "粮食", "香火", "灵力"]
 const ROWS = [["后山", "采集"], ["村落", "耕种"], ["工坊", "制香"], ["灵境", "聚灵"]]
 const OPTIONS = [["伐木场", "果园"], ["田地", "仓库", "住房", "招妖幡"], ["制香坊"], ["聚灵阵"]]
-# 区域基础行动与有人工作的配方。每份只有一种原料、一个产品。
-const BASE = [
-	[["", 0, "木材", 2], ["", 0, "野果", 1]],
-	[["", 0, "粮食", 2]],
-	[["野果", 2, "香火", 1]],
-	[["香火", 1, "灵力", 2]]
-]
-const RECIPES = {
-	"伐木场": ["", 0, "木材", 3],
-	"果园": ["", 0, "野果", 3],
-	"田地": ["", 0, "粮食", 3],
-	"制香坊": ["野果", 2, "香火", 2],
-	"聚灵阵": ["香火", 1, "灵力", 3]
-}
-const FIELD = [3, 5, 6]
+const Recipes = preload("res://data/recipes.gd")
+const Production = preload("res://game/production.gd")
 const STORE = [10, 20, 40]
 const BEDS = [2, 4, 6]
 const PICKS = [2, 3, 3]
@@ -52,6 +39,7 @@ var turns = 0
 var message = "点手牌再点建筑入驻。去后山采果，或点村落空地建招妖幡。"
 var last_row = -1
 var active = []
+var production
 
 
 func _init():
@@ -60,6 +48,7 @@ func _init():
 		tiers.append(0)
 		slots.append(-1)
 	visitors.shuffle()
+	production = Production.new(RESOURCES, buildings)
 
 
 func won():
@@ -75,7 +64,7 @@ func job_row(kind):
 
 func specialty(kind):
 	var job = JOB[kind]
-	var label = job + " · " + RECIPES[job][2] + " +1"
+	var label = job + " · " + Recipes.BOOK[Recipes.BUILDINGS[job][0]].product + " +1"
 	for b in HELPERS:
 		if HELPERS[b] == kind:
 			return label + "  /  " + b
@@ -87,7 +76,7 @@ func worker_bonus(i):
 	if slots[i] < 0:
 		return 0
 	var kind = kinds[slots[i]]
-	if b in RECIPES:
+	if b in Recipes.BUILDINGS:
 		return int(JOB[kind] == b)
 	return BONUS[b] if HELPERS[b] == kind else 0
 
@@ -126,10 +115,28 @@ func describe(b, tier = 0, bonus = 0):
 			return "人口上限 +%d" % (BEDS[tier] + bonus)
 		"招妖幡":
 			return "%d 食物 · %d 选 1" % [FOOD, PICKS[tier] + bonus]
-		"田地":
-			return "粮食 +%d" % (FIELD[tier] + bonus)
-	var p = RECIPES[b]
-	return ("%d%s → " % [p[1], p[0]] if p[1] else "") + "%d%s" % [p[3] + bonus, p[2]]
+	return Recipes.label(Recipes.BUILDINGS[b][0], tier, bonus)
+
+
+func move_building(source, target):
+	if (
+		won()
+		or source < 0
+		or target < 0
+		or source >= buildings.size()
+		or target >= buildings.size()
+	):
+		return false
+	if not buildings[source] or source == target or source / COLS != target / COLS:
+		message = "请在同一区域选择其他格子。"
+		return false
+	for items in [buildings, tiers, slots, production.plans]:
+		var other = items[target]
+		items[target] = items[source]
+		items[source] = other
+	last_row = -1
+	message = "已调整建筑顺序，小妖、等级和生产设置一起移动。"
+	return true
 
 
 func build(i, b):
@@ -150,6 +157,7 @@ func build(i, b):
 		stock["木材"] += BUILD_COST
 		message = error
 		return false
+	production.plans[i] = Production.new_plan(b)
 	message = (
 		"已建%s。%s" % [b, "点招妖幡招募小妖。" if b == "招妖幡" else ("建成即生效。" if b in HELPERS else "派小妖入驻即可开工。")]
 	)
@@ -207,7 +215,10 @@ func move_unit(id, target):
 		message = name + " 已回到手牌。"
 	else:
 		var b = buildings[target]
-		message = "%s 已入住%s，%s。" % [name, b, describe(b, tiers[target], worker_bonus(target))]
+		if production.plans[target]:
+			message = "%s 已入住%s，点建筑底栏调整生产。" % [name, b]
+		else:
+			message = "%s 已入住%s，%s。" % [name, b, describe(b, tiers[target], worker_bonus(target))]
 		if b in HELPERS and not worker_bonus(target):
 			message += "此处派驻%s才有额外加成。" % YAO[HELPERS[b]]
 	settle_waiting()
@@ -270,48 +281,8 @@ func recruit(i, kind, fruit_first = false):
 	return true
 
 
-# 不足以完整入库时按剩余仓位截断。已满的配方不扣原料。
-func produce(inventory, p, bonus, cap):
-	var product = p[2]
-	if p[1] > 0 and inventory[p[0]] < p[1]:
-		return false
-	var amount = p[3] + bonus
-	if product != "灵力":
-		amount = mini(amount, cap - inventory[product])
-	if amount <= 0:
-		return false
-	if p[1] > 0:
-		inventory[p[0]] -= p[1]
-	inventory[product] += amount
-	return true
-
-
 func simulate(row):
-	var inventory = stock.duplicate()
-	var fired = []
-	var cap = store_limit()
-	for p in BASE[row]:
-		produce(inventory, p, 0, cap)
-	for col in COLS:
-		var i = row * COLS + col
-		var b = buildings[i]
-		if slots[i] < 0 or b not in RECIPES:
-			continue
-		var bonus = worker_bonus(i)
-		if b == "田地":
-			bonus += FIELD[tiers[i]] - FIELD[0]
-		if produce(inventory, RECIPES[b], bonus, cap):
-			fired.append(col)
-	var delta = []
-	for key in inventory:
-		var n = inventory[key] - stock[key]
-		if n != 0:
-			delta.append(key + " %+d" % n)
-	var summary = "  ".join(delta)
-	if not delta:
-		var p = BASE[row][0]
-		summary = "仓容已满" if p[2] != "灵力" and stock[p[2]] >= cap else "需要 %d %s" % [p[1], p[0]]
-	return {"stock": inventory, "active": fired, "label": summary, "possible": not delta.is_empty()}
+	return production.simulate(self, row)
 
 
 func act(row):

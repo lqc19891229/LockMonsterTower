@@ -10,6 +10,14 @@ const PAY = Rect2(570, 500, 460, 52)
 const PAGE_LEFT = Rect2(1300, 661, 64, 48)
 const PAGE_RIGHT = Rect2(1465, 661, 64, 48)
 const PAGE_SIZE = 8
+const INVENTORY = Rect2(36, 65, 226, 32)
+const EXTRA = Rect2(375, 587, 241, 47)
+const MOVE = Rect2(984, 587, 241, 47)
+var panel = preload("res://ui/production_panel.gd").new()
+var moving = -1
+var pending = Callable()
+var warning = ""
+
 var game = Village.new()
 var selected = -1
 var pressed = -1
@@ -56,7 +64,32 @@ func choice_rect(index):
 	return Rect2(800 - choices.size() * 115 + index * 230 + 7, 298, 216, 175)
 
 
+func show_panel(kind, i = -1):
+	dismiss()
+	dialog = kind
+	plot = i
+	panel.controls.clear()
+
+
+func start_move(i):
+	dismiss()
+	moving = i
+
+
+func spend(cost, operation):
+	warning = game.production.protected_spend(game.stock, cost)
+	if warning:
+		pending = operation
+		dialog = "spend"
+		return
+	operation.call()
+	dismiss()
+
+
 func dismiss():
+	moving = -1
+	pending = Callable()
+	warning = ""
 	dialog = ""
 	choices = []
 	plot = -1
@@ -84,7 +117,7 @@ func _input(event):
 	if event is InputEventMouseButton:
 		pointer = event.position
 		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-			if not dialog and not game.won():
+			if not dialog and moving < 0 and not game.won():
 				var id = unit_at(pointer)
 				if id >= 0 and id in game.slots:
 					game.move_unit(id, -1)
@@ -92,7 +125,7 @@ func _input(event):
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				origin = pointer
-				if not dialog and not game.won():
+				if not dialog and moving < 0 and not game.won():
 					pressed = unit_at(pointer)
 			else:
 				if dragging:
@@ -144,7 +177,10 @@ func pick(index):
 	var action = choices[index]
 	match dialog:
 		"build":
-			game.build(plot, action)
+			if game.buildings[plot] == action:
+				return
+			spend({"木材": Village.BUILD_COST}, game.build.bind(plot, action))
+			return
 		"manage":
 			if action == "改建":
 				open_build(plot)
@@ -156,14 +192,46 @@ func pick(index):
 					dialog = "recruit"
 					return
 			else:
-				game.upgrade(plot)
+				spend({"木材": Village.UPGRADE_COST[game.tiers[plot]]}, game.upgrade.bind(plot))
+				return
 		"recruit":
-			if game.recruit(plot, action, fruit_first):
-				page = (game.hand.size() - 1) / PAGE_SIZE
+			spend(game.payment(fruit_first), finish_recruit.bind(plot, action, fruit_first))
+			return
 	dismiss()
 
 
+func finish_recruit(i, kind, priority):
+	if game.recruit(i, kind, priority):
+		page = (game.hand.size() - 1) / PAGE_SIZE
+
+
 func click(p):
+	if dialog == "spend":
+		if CONFIRM.has_point(p):
+			pending.call()
+			dismiss()
+		elif CANCEL.has_point(p):
+			dismiss()
+		return
+	if dialog in ["production", "inventory"]:
+		panel.click(self, p)
+		return
+	if dialog == "manage":
+		if MOVE.has_point(p):
+			start_move(plot)
+			return
+		if EXTRA.has_point(p) and game.buildings[plot] in ["田地", "仓库"]:
+			show_panel("production" if game.buildings[plot] == "田地" else "inventory", plot)
+			return
+	if moving >= 0:
+		for i in game.buildings.size():
+			if tile(i).has_point(p):
+				if moving == i or game.move_building(moving, i):
+					moving = -1
+					flash = 0.0
+				return
+		dismiss()
+		return
 	if dialog == "reset":
 		if CONFIRM.has_point(p):
 			game = Village.new()
@@ -190,9 +258,11 @@ func click(p):
 		return
 	if game.won():
 		return
+	if INVENTORY.has_point(p) or Rect2(298, 23, 890, 62).has_point(p):
+		show_panel("inventory")
+		return
 	if SEAL.has_point(p):
-		game.unseal()
-		selected = -1
+		spend({"灵力": Village.COSTS[game.level]}, game.unseal)
 		return
 	for row in Village.ROWS.size():
 		if row_button(row).has_point(p):
@@ -212,13 +282,16 @@ func click(p):
 			var row = i / Village.COLS
 			if not game.buildings[i]:
 				if Village.OPTIONS[row].size() == 1:
-					game.build(i, Village.OPTIONS[row][0])
+					spend({"木材": Village.BUILD_COST}, game.build.bind(i, Village.OPTIONS[row][0]))
 				else:
 					open_build(i)
 			elif selected >= 0 and selected != game.slots[i]:
 				drop(selected, p)
-			elif row == 1 and (p.y >= r.position.y + 76 or game.slots[i] < 0):
-				manage(i)
+			elif p.y >= r.position.y + 76 or game.slots[i] < 0:
+				if row == 1:
+					manage(i)
+				else:
+					show_panel("production", i)
 			elif game.slots[i] >= 0:
 				selected = game.slots[i] if selected < 0 else -1
 			else:
@@ -241,8 +314,9 @@ func _draw():
 	draw_rect(Rect2(0, 0, 1600, 900), Color("10272c"))
 	box(Rect2(0, 0, 1600, 106), "18373a", 0)
 	line(0, 105, 1600, 105, "44615a")
-	txt(35, 47, 275, "大王，等我！", 37, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
-	txt(38, 82, 270, "万 妖 谷    /    村 庄 经 营", 15, MUTE)
+	txt(35, 35, 275, "大王，等我！", 37, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
+	box(INVENTORY, "43655a" if hovered(INVENTORY) else "244b49", 7, "537a6a")
+	mid(36, 81, 226, "全村仓库  ·  保留与目标  ›", 16, PAPER)
 	var limit = game.store_limit()
 	for k in Village.RESOURCES.size():
 		var key = Village.RESOURCES[k]
@@ -270,7 +344,18 @@ func _draw():
 	draw_hand()
 	if dragging:
 		portrait(pointer.x, pointer.y, game.kinds[pressed], 34)
-	if dialog and dialog != "reset":
+	if dialog in ["production", "inventory"]:
+		panel.draw(self)
+	elif dialog == "spend":
+		draw_rect(Rect2(0, 0, 1600, 900), Color("091c22cc"))
+		box(Rect2(468, 325, 664, 250), "214244", 20, GOLD)
+		mid(486, 378, 628, "使用保留的物资？", 30, GOLD, true)
+		mid(486, 432, 628, warning, 20)
+		box(CANCEL, "34585b" if CANCEL.has_point(pointer) else INK)
+		box(CONFIRM, PAPER if CONFIRM.has_point(pointer) else GOLD)
+		mid(636, 505, 154, "取消")
+		mid(810, 505, 154, "继续使用", 20, INK)
+	elif dialog and dialog != "reset":
 		draw_dialog()
 	if dialog == "reset":
 		draw_rect(Rect2(0, 0, 1600, 900), Color("091c22cc"))
@@ -301,11 +386,18 @@ func draw_row(row):
 		var x = t.position.x
 		var id = game.slots[i]
 		var glow = game.last_row == row and flash > 0 and col in game.active
-		var focus = hovered(t) or (selected >= 0 and selected == id)
+		var movable = moving >= 0 and moving / Village.COLS == row
+		var focus = (
+			(hovered(t) and (moving < 0 or movable))
+			or (selected >= 0 and selected == id)
+			or moving == i
+		)
 		var b = game.buildings[i]
 		if not b:
 			box(t, "274747" if focus else "173238", 12, GOLD if focus else "315052")
-			if focus or first_plot:
+			if movable:
+				mid(x, y + 58, 185, "移到这里", 19, GOLD)
+			elif focus or first_plot:
 				mid(x, y + 32, 185, "＋", 26, GOLD if focus else "76968b")
 				mid(x, y + 64, 185, ["伐木场 / 果园", "建设村落", "建制香坊", "建聚灵阵"][row], 18, MUTE)
 				mid(
@@ -346,10 +438,22 @@ func draw_row(row):
 		txt(x + 78, y + 56, 100, status, 17, MUTE if id < 0 else tone)
 		var bonus = game.worker_bonus(i)
 		var label = game.describe(b, game.tiers[i], bonus)
-		if row == 1:
-			label += "  ›"
-		box(Rect2(x + 9, y + 79, 167, 31), "405c54" if row == 1 else "163236", 7)
-		mid(x + 9, y + 94, 167, label, 16, GOLD if bonus or row == 1 else MUTE)
+		var color = GOLD if row == 1 or bonus else MUTE
+		if i in preview.details:
+			var step = preview.details[i]
+			if step.key:
+				label = step.key + " +%d" % step.amount
+				color = "90e0bc"
+			elif step.status != "待入驻":
+				label = step.status
+				color = "ffb187"
+			elif game.production.plans[i].order.size() > 1:
+				label = "配方 · %d 种" % game.production.plans[i].order.size()
+		if movable:
+			label = "取消移动" if moving == i else "交换建筑"
+			color = GOLD
+		box(Rect2(x + 9, y + 79, 167, 31), "405c54" if focus or row == 1 else "163236", 7)
+		mid(x + 9, y + 94, 167, label + "  ›", 16, color)
 
 
 func draw_seals():
@@ -394,6 +498,8 @@ func draw_seals():
 func draw_hand():
 	var cards = visible_cards()
 	var info = game.message
+	if moving >= 0:
+		info = "移动「%s」 ·  点同一行的建筑交换位置，或点空地搬迁。Esc 取消。" % game.buildings[moving]
 	if selected >= 0:
 		info = Village.YAO[game.kinds[selected]] + "  ·  点房屋入驻或换位，点手牌区空白处召回。"
 	txt(35, 685, 1120, info, 21, GOLD)
@@ -428,7 +534,7 @@ func draw_hand():
 		mid(x + 9, 832, 163, game.specialty(id), 17, tone)
 	if game.hand.size() > 0 and game.hand.size() <= 5:
 		txt(1198, 771, 343, "后山采果  →  工坊制香  →  灵境聚灵", 18, PAPER)
-		txt(1198, 812, 343, "点村落建筑底栏管理或招募。", 17, MUTE)
+		txt(1198, 812, 343, "点建筑底栏配置配方或移动建筑。", 17, MUTE)
 
 
 func draw_dialog():
@@ -502,5 +608,11 @@ func draw_dialog():
 		mid(570, 526, 460, "消耗 %d 粮食 + %d 野果   /   点击切换优先项" % [pay["粮食"], pay["野果"]], 18, PAPER)
 	else:
 		mid(315, 525, 970, hint, 18, MUTE)
+	if dialog == "manage":
+		if b in ["田地", "仓库"]:
+			box(EXTRA, "43655c" if EXTRA.has_point(pointer) else INK, 10)
+			mid(375, 610, 241, "生产配方" if b == "田地" else "保留量与目标", 18, GOLD)
+		box(MOVE, "43655c" if MOVE.has_point(pointer) else INK, 10)
+		mid(984, 610, 241, "移动建筑", 18)
 	box(BACK, "43655c" if BACK.has_point(pointer) else "2e504d", 10)
 	mid(681, 610, 238, "取消    Esc", 18)
