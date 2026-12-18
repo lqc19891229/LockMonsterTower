@@ -98,7 +98,7 @@ func workshop(ui):
 		257,
 		127,
 		555,
-		"%s   /   %s · 第 %d 格" % [b, g.ROWS[row][0], i % g.COLS + 1],
+		"%s · %d 级   /   %s · 第 %d 格" % [b, g.tiers[i] + 1, g.ROWS[row][0], i % g.COLS + 1],
 		30,
 		GOLD,
 		HORIZONTAL_ALIGNMENT_LEFT,
@@ -118,8 +118,7 @@ func workshop(ui):
 		18,
 		MUTE
 	)
-	if row in [0, 2]:
-		button(ui, Rect2(782, 111, 126, 51), "改建", ["rebuild"])
+	button(ui, Rect2(782, 111, 126, 51), "建筑管理", ["manage"])
 	button(ui, Rect2(924, 111, 186, 51), "恢复生产" if plan.paused else "暂停生产", ["pause"], plan.paused)
 	button(ui, Rect2(1126, 111, 214, 51), "移动建筑", ["move"])
 	ui.box(Rect2(248, 195, 1104, 60), DARK, 10)
@@ -203,8 +202,8 @@ func execute(ui, action):
 			ui.dismiss()
 		"inventory":
 			ui.show_panel("inventory")
-		"rebuild":
-			ui.open_build(i)
+		"manage":
+			ui.manage(i)
 		"move":
 			ui.start_move(i)
 		"basic":

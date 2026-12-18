@@ -1,0 +1,232 @@
+extends SceneTree
+
+const Village = preload("res://game/village.gd")
+const Main = preload("res://ui/main.gd")
+const Management = preload("res://ui/management.gd")
+const YIELDS = {
+	"伐木": [3, 4, 5], "采果": [3, 4, 5], "采石": [2, 3, 4], "采药": [2, 3, 4],
+	"种粮": [3, 5, 6], "炊饭": [6, 7, 7], "烤山果": [5, 6, 6], "灵草饭": [7, 8, 9],
+	"米酒": [2, 3, 3], "果酒": [2, 3, 3], "灵草酒": [3, 4, 5],
+	"山果供奉": [2, 3, 4], "五谷供奉": [2, 3, 4], "灵草供奉": [3, 4, 5],
+	"美食供奉": [4, 5, 6], "美酒供奉": [5, 6, 7], "酒肉供奉": [7, 9, 11], "丰盛供奉": [12, 15, 18]
+}
+var failures = 0
+var checks = 0
+
+
+func _initialize():
+	call_deferred("run")
+
+
+func check(ok, label):
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error("Failed: " + label)
+
+
+func supply(g):
+	g.stock["木材"] = 10
+	g.stock["石材"] = 5
+
+
+func test_production():
+	var screen = Management.new()
+	var tested = []
+	for row in Village.OPTIONS.size():
+		for b in Village.OPTIONS[row]:
+			if b not in Village.Recipes.BUILDINGS:
+				continue
+			var g = Village.new()
+			var i = row * g.COLS + 3
+			supply(g)
+			check(g.build(i, b), b + " build")
+			g.move_unit(1 if b == "伐木场" else 0, i)
+			g.production.basic[row] = false
+			for tier in 3:
+				if tier > 0:
+					supply(g)
+					check(g.upgrade(i), b + " upgrade")
+				for key in Village.Recipes.BUILDINGS[b]:
+					if tier == 0:
+						tested.append(key)
+					var plan = g.production.plans[i]
+					if plan.fixed != key:
+						g.production.pin(i, key)
+					var r = Village.Recipes.BOOK[key]
+					var inputs = r.inputs.duplicate()
+					if tier == 2 and key in ["炊饭", "烤山果", "米酒", "果酒"]:
+						inputs["粮食" if key in ["炊饭", "米酒"] else "野果"] = 2
+					for resource in g.stock:
+						g.stock[resource] = inputs.get(resource, 0)
+					var expected = g.stock.duplicate()
+					for resource in inputs:
+						expected[resource] = 0
+					expected[r.product] = YIELDS[key][tier]
+					var text = screen.effect(g, b, key, tier, 0)
+					check(text.ends_with("%d%s" % [expected[r.product], r.product]), key + " label")
+					for resource in inputs:
+						check("%d%s" % [inputs[resource], resource] in text, key + " cost label")
+					var result = g.simulate(row)
+					check(result.stock == expected, key + " preview")
+					g.act(row)
+					check(g.stock == expected, key + " execution")
+	check(tested.size() == YIELDS.size(), "all recipes tested")
+
+
+func test_safeguards():
+	var g = Village.new()
+	check(not g.demolish(-1) and not g.upgrade(20) and not g.demolish(4), "invalid plots")
+	check(g.demolition_preview(15).refund.is_empty(), "free starting altar")
+	supply(g)
+	g.upgrade(15)
+	g.move_unit(3, 15)
+	g.production.pin(15, "山果供奉")
+	g.production.plans[15].paused = true
+	check(g.demolition_preview(15).refund == {"木材": 2}, "only actual spend")
+	g.stock["木材"] = 9
+	check(not g.demolish(15) and g.stock["木材"] == 9, "no refund overflow")
+	check(g.slots[15] == 3 and g.production.plans[15].paused, "rollback occupant and plan")
+	check(g.build(16, "祭坛"), "second altar")
+	check(g.move_building(15, 16), "swap altars")
+	check(g.demolition_preview(15).refund == {"木材": 1, "石材": 1}, "swap investments")
+	check(g.production.plans[16].paused and g.tiers[16] == 1, "swap settings")
+	check(g.demolish(16) and g.hand.count(3) == 1, "worker returned")
+	check(not g.demolish(16) and g.stock["木材"] == 8, "no double refund")
+	check(g.build(16, "祭坛") and not g.production.plans[16].paused, "fresh plan on reuse")
+
+	g = Village.new()
+	check(g.build(6, "仓库"), "warehouse setup")
+	g.stock["木材"] = 10
+	g.stock["野果"] = 11
+	check(not g.demolish(6) and not g.build(6, "田地"), "reject capacity loss")
+	check(g.stock["木材"] == 10 and g.buildings[6] == "仓库", "no rebuild charge")
+	g.stock["野果"] = 10
+	check(not g.demolish(6), "count warehouse refund against reduced capacity")
+	g.stock["木材"] = 9
+	check(g.demolish(6) and g.stock["木材"] == 10 and g.store_limit() == 10, "exact fit")
+	g.build(6, "住房")
+	g.move_unit(1, 6)
+	g.stock["灵力"] = 100
+	for j in 3:
+		g.unseal()
+	check(g.kinds.size() == 7 and not g.demolish(6), "protect occupied beds")
+	check(g.buildings[6] == "住房" and g.slots[6] == 1 and 1 not in g.hand, "failed recall")
+	g.build(7, "住房")
+	check(g.demolish(6) and 1 in g.hand, "safe after expanding")
+	g.unseal()
+	g.unseal()
+	check(g.won() and not g.demolish(7) and not g.upgrade(7), "won lock")
+
+	g = Village.new()
+	g.move_unit(2, 10)
+	g.production.pin(10, "炊饭")
+	g.production.plans[10].limit = 7
+	for j in 2:
+		supply(g)
+		g.upgrade(10)
+	g.stock["粮食"] = 2
+	g.production.reserve["粮食"] = 1
+	check(not g.simulate(2).possible, "max tier respects reserves")
+	g.stock["粮食"] = 3
+	g.production.plans[10].limit = 6
+	check(not g.simulate(2).possible, "upgraded full batch respects target")
+	g.production.plans[10].limit = 7
+	g.act(2)
+	check(g.stock["粮食"] == 1 and g.stock["熟食"] == 7, "reduced inputs with reserve")
+
+
+func choose(ui, action):
+	var index = ui.choices.find(action)
+	check(index >= 0, ui.dialog + " offers " + action)
+	if index >= 0:
+		ui.click(ui.choice_rect(index).get_center())
+
+
+func open(ui, i):
+	ui.click(ui.tile(i).position + Vector2(60, 93))
+	check(ui.dialog == "manage" and ui.plot == i, "unified management")
+
+
+func test_board(ui, row, b):
+	ui.game = Village.new()
+	var g = ui.game
+	var i = row * g.COLS + 2
+	var dest = i + 1
+	supply(g)
+	ui.click(ui.tile(i).get_center())
+	if ui.dialog == "build":
+		choose(ui, b)
+	check(g.buildings[i] == b, b + " board build")
+	g.move_unit(0, i)
+	var plan = g.production.plans[i]
+	if plan:
+		plan.paused = true
+		plan.limit = 9
+		g.production.pin(i, plan.order[-1])
+	var saved = plan.duplicate(true)
+	for tier in [1, 2]:
+		supply(g)
+		open(ui, i)
+		ui.queue_redraw()
+		await process_frame
+		choose(ui, "升级")
+		check(g.tiers[i] == tier and g.slots[i] == 0, b + " upgrade in place")
+		check(g.production.plans[i] == saved, b + " keep plan")
+	open(ui, i)
+	check("升级" not in ui.choices and not g.upgrade(i), b + " max level")
+	choose(ui, "移动建筑")
+	ui.click(ui.tile(dest).get_center())
+	check(g.slots[dest] == 0 and g.tiers[dest] == 2 and not g.buildings[i], b + " move")
+	check(g.production.plans[dest] == saved, b + " move strategy")
+	var refund = {"木材": 8, "石材": 2 if b == "祭坛" else 1}
+	check(g.demolition_preview(dest).refund == refund, b + " cumulative refund")
+	open(ui, dest)
+	choose(ui, "拆除")
+	ui.click(ui.CANCEL.get_center())
+	check(g.buildings[dest] == b and g.slots[dest] == 0, b + " cancel demolition")
+	choose(ui, "拆除")
+	ui.click(ui.CONFIRM.get_center())
+	check(g.stock["木材"] == 10 and g.stock["石材"] == 3 + refund["石材"], b + " refund")
+	check(g.hand.count(0) == 1 and g.slots[dest] == -1, b + " worker back")
+	check(not g.buildings[dest] and not g.production.plans[dest] and not g.tiers[dest], b + " clear")
+	supply(g)
+	check(g.build(dest, b) and g.upgrade(dest), b + " reuse")
+	g.move_unit(0, dest)
+	if g.production.plans[dest]:
+		g.production.plans[dest].paused = true
+	supply(g)
+	open(ui, dest)
+	choose(ui, "改建")
+	var options = g.OPTIONS[row]
+	var other = options[(options.find(b) + 1) % options.size()]
+	choose(ui, other)
+	check(g.buildings[dest] == other and g.slots[dest] == 0 and not g.tiers[dest], b + " rebuild")
+	check(g.production.plans[dest] == g.Production.new_plan(other), b + " reset plan")
+	check(g.invested[dest] == g.build_cost(other), b + " reset investment")
+	check(g.turns == 0, b + " no action spent")
+
+
+func run():
+	test_production()
+	test_safeguards()
+	var ui = Main.new()
+	root.add_child(ui)
+	for row in Village.OPTIONS.size():
+		for b in Village.OPTIONS[row]:
+			await test_board(ui, row, b)
+	ui.game = Village.new()
+	var g = ui.game
+	supply(g)
+	g.production.reserve["石材"] = 5
+	open(ui, 0)
+	choose(ui, "升级")
+	check(ui.dialog == "spend", "upgrade reserve warning")
+	ui.click(ui.CANCEL.get_center())
+	check(not g.tiers[0] and g.invested[0].is_empty(), "cancel protected upgrade")
+	open(ui, 0)
+	choose(ui, "升级")
+	ui.click(ui.CONFIRM.get_center())
+	check(g.tiers[0] == 1 and g.stock["石材"] == 4, "confirmed upgrade")
+	print("Building checks: %d, failures: %d" % [checks, failures])
+	quit(failures)

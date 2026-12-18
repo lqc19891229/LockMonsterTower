@@ -29,6 +29,8 @@ const OPENING = {0: "伐木场", 1: "果园", 5: "田地", 10: "厨房", 15: "�
 var stock = {}
 var buildings = []
 var tiers = []
+# 每格记录当前建筑实际支付的建造和升级材料，开局赠送的建筑为零。
+var invested = []
 # -1 表示无人。每只小妖有独立编号，允许多只同种小妖同时在场。
 var slots = []
 var kinds = [0, 1, 2, 3]
@@ -51,6 +53,7 @@ func _init():
 	for i in range(ROWS.size() * COLS):
 		buildings.append(OPENING.get(i, ""))
 		tiers.append(0)
+		invested.append({})
 		slots.append(-1)
 	visitors.shuffle()
 	production = Production.new(RESOURCES, buildings)
@@ -86,10 +89,10 @@ func worker_bonus(i):
 	return BONUS[b] if HELPERS[b] == kind else 0
 
 
-func capacity(b):
+func capacity(b, excluded = -1):
 	var total = BASE_POP if b == "住房" else BASE_CAP
 	for i in buildings.size():
-		if buildings[i] == b:
+		if i != excluded and buildings[i] == b:
 			total += (BEDS if b == "住房" else STORE)[tiers[i]] + worker_bonus(i)
 	return total
 
@@ -102,12 +105,12 @@ func store_limit():
 	return capacity("仓库")
 
 
-func capacity_error():
-	if kinds.size() > pop_limit():
+func capacity_error(excluded = -1, returns = {}):
+	if kinds.size() > capacity("住房", excluded):
 		return "变更后床位不足，先增建或升级住房。"
-	var cap = store_limit()
+	var cap = capacity("仓库", excluded)
 	for k in stock:
-		if k != "灵力" and stock[k] > cap:
+		if k != "灵力" and stock[k] + returns.get(k, 0) > cap:
 			return "变更后%s超出仓容，先消耗物资或扩仓。" % k
 	return ""
 
@@ -135,7 +138,7 @@ func move_building(source, target):
 	if not buildings[source] or source == target or source / COLS != target / COLS:
 		message = "请在同一区域选择其他格子。"
 		return false
-	for items in [buildings, tiers, slots, production.plans]:
+	for items in [buildings, tiers, slots, production.plans, invested]:
 		var other = items[target]
 		items[target] = items[source]
 		items[source] = other
@@ -165,7 +168,10 @@ func pay_materials(cost):
 
 
 func build(i, b):
-	if won() or i < 0 or i >= slots.size() or b not in OPTIONS[i / COLS] or buildings[i] == b:
+	if won() or i < 0 or i >= slots.size() or b not in OPTIONS[i / COLS]:
+		return false
+	# 灵境只有祭坛，允许原址重建。其他区域改建时必须选择不同建筑。
+	if buildings[i] == b and OPTIONS[i / COLS].size() > 1:
 		return false
 	var cost = build_cost(b)
 	if not pay_materials(cost):
@@ -182,25 +188,68 @@ func build(i, b):
 			stock[key] += cost[key]
 		message = error
 		return false
+	invested[i] = cost
 	production.plans[i] = Production.new_plan(b)
-	message = (
-		"已建%s。%s" % [b, "点招妖幡招募小妖。" if b == "招妖幡" else ("建成即生效。" if b in HELPERS else "派小妖入驻即可开工。")]
-	)
+	last_row = -1
+	message = ("已改建为%s。" if old else "已建%s。") % b
+	if slots[i] >= 0:
+		message += "%s 已留在岗位。" % YAO[kinds[slots[i]]]
+	elif b == "招妖幡":
+		message += "点招妖幡招募小妖。"
+	elif b not in HELPERS:
+		message += "派小妖入驻即可开工。"
 	settle_waiting()
 	return true
 
 
 func upgrade(i):
-	if won() or i < COLS or i >= COLS * 2 or not buildings[i] or tiers[i] >= 2:
+	if won() or i < 0 or i >= slots.size() or not buildings[i] or tiers[i] >= UPGRADE_COST.size():
 		return false
-	if not pay_materials(UPGRADE_COST[tiers[i]]):
+	var cost = UPGRADE_COST[tiers[i]]
+	if not pay_materials(cost):
 		return false
+	for key in cost:
+		invested[i][key] = invested[i].get(key, 0) + cost[key]
 	tiers[i] += 1
-	message = (
-		"%s已升至 %d 级，%s。"
-		% [buildings[i], tiers[i] + 1, describe(buildings[i], tiers[i], worker_bonus(i))]
-	)
+	message = "%s已升至 %d 级。" % [buildings[i], tiers[i] + 1]
+	if buildings[i] in HELPERS:
+		message += describe(buildings[i], tiers[i], worker_bonus(i))
+	else:
+		message += "生产设置已保留，点底栏查看配方。"
 	settle_waiting()
+	return true
+
+
+func demolition_preview(i):
+	if won() or i < 0 or i >= buildings.size() or not buildings[i]:
+		return {"error": "没有可拆除的建筑。", "refund": {}}
+	var refund = {}
+	for key in invested[i]:
+		var count = floori(invested[i][key] * 0.5)
+		if count > 0:
+			refund[key] = count
+	return {"error": capacity_error(i, refund), "refund": refund}
+
+
+func demolish(i):
+	var preview = demolition_preview(i)
+	if preview.error:
+		message = preview.error
+		return false
+	var id = slots[i]
+	if id >= 0:
+		hand.append(id)
+	for key in preview.refund:
+		stock[key] += preview.refund[key]
+	message = "已拆除%s。" % buildings[i]
+	if id >= 0:
+		message += "%s 已回到手牌。" % YAO[kinds[id]]
+	buildings[i] = ""
+	tiers[i] = 0
+	slots[i] = -1
+	invested[i] = {}
+	production.plans[i] = {}
+	last_row = -1
 	return true
 
 

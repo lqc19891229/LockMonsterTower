@@ -11,8 +11,7 @@ const PAGE_LEFT = Rect2(1300, 661, 64, 48)
 const PAGE_RIGHT = Rect2(1465, 661, 64, 48)
 const PAGE_SIZE = 8
 const INVENTORY = Rect2(36, 65, 226, 32)
-const EXTRA = Rect2(375, 587, 241, 47)
-const MOVE = Rect2(984, 587, 241, 47)
+var management = preload("res://ui/management.gd").new()
 var panel = preload("res://ui/production_panel.gd").new()
 var moving = -1
 var pending = Callable()
@@ -62,6 +61,8 @@ func visible_cards():
 
 
 func choice_rect(index):
+	if dialog == "manage":
+		return management.buttons[choices[index]]
 	return Rect2(800 - choices.size() * 115 + index * 230 + 7, 298, 216, 175)
 
 
@@ -163,30 +164,35 @@ func open_build(i):
 
 
 func manage(i):
-	plot = i
-	dialog = "manage"
-	choices = []
-	if game.buildings[i] == "招妖幡":
-		choices.append("招募")
-		choices.append("美酒招募")
-	if game.tiers[i] < 2:
-		choices.append("升级")
-	choices.append("改建")
-	clear_selection()
+	show_panel("manage", i)
+	choices = management.layout(game, i)
 
 
 func pick(index):
 	var action = choices[index]
 	match dialog:
 		"build":
-			if game.buildings[plot] == action:
+			if game.buildings[plot] == action and choices.size() > 1:
 				return
 			spend(game.build_cost(action), game.build.bind(plot, action))
 			return
 		"manage":
-			if action == "改建":
-				open_build(plot)
-				return
+			match action:
+				"改建":
+					open_build(plot)
+					return
+				"移动建筑":
+					start_move(plot)
+					return
+				"拆除":
+					show_panel("demolish", plot)
+					return
+				"生产配方", "保留量与目标":
+					show_panel("production" if action == "生产配方" else "inventory", plot)
+					return
+				"升级":
+					spend(Village.UPGRADE_COST[game.tiers[plot]], game.upgrade.bind(plot))
+					return
 			if action in ["招募", "美酒招募"]:
 				with_wine = action == "美酒招募"
 				choices = game.offer(plot, with_wine)
@@ -194,9 +200,6 @@ func pick(index):
 					fruit_first = false
 					dialog = "recruit"
 					return
-			else:
-				spend(Village.UPGRADE_COST[game.tiers[plot]], game.upgrade.bind(plot))
-				return
 		"recruit":
 			spend(
 				game.payment(fruit_first, with_wine),
@@ -222,13 +225,12 @@ func click(p):
 	if dialog in ["production", "inventory"]:
 		panel.click(self, p)
 		return
-	if dialog == "manage":
-		if MOVE.has_point(p):
-			start_move(plot)
-			return
-		if EXTRA.has_point(p) and game.buildings[plot] in ["田地", "仓库"]:
-			show_panel("production" if game.buildings[plot] == "田地" else "inventory", plot)
-			return
+	if dialog == "demolish":
+		if CANCEL.has_point(p):
+			manage(plot)
+		elif CONFIRM.has_point(p) and game.demolish(plot):
+			dismiss()
+		return
 	if moving >= 0:
 		for i in game.buildings.size():
 			if tile(i).has_point(p):
@@ -248,7 +250,7 @@ func click(p):
 			dismiss()
 		return
 	if dialog:
-		if BACK.has_point(p):
+		if dialog != "manage" and BACK.has_point(p):
 			dismiss()
 		elif dialog == "recruit" and PAY.has_point(p):
 			fruit_first = not fruit_first
@@ -295,10 +297,7 @@ func click(p):
 			elif selected >= 0 and selected != game.slots[i]:
 				drop(selected, p)
 			elif p.y >= r.position.y + 76 or game.slots[i] < 0:
-				if row == 1:
-					manage(i)
-				else:
-					show_panel("production", i)
+				manage(i)
 			elif game.slots[i] >= 0:
 				selected = game.slots[i] if selected < 0 else -1
 			else:
@@ -351,6 +350,10 @@ func _draw():
 		portrait(pointer.x, pointer.y, game.kinds[pressed], 34)
 	if dialog in ["production", "inventory"]:
 		panel.draw(self)
+	elif dialog == "manage":
+		management.draw(self)
+	elif dialog == "demolish":
+		management.draw_demolition(self)
 	elif dialog == "spend":
 		draw_rect(Rect2(0, 0, 1600, 900), Color("091c22cc"))
 		box(Rect2(468, 325, 664, 250), "214244", 20, GOLD)
@@ -451,7 +454,7 @@ func draw_row(row):
 			hut(x + 40, y + 40, row, b)
 		else:
 			portrait(x + 40, y + 42, game.kinds[id], 28)
-		var caption = b + (" · %d" % (game.tiers[i] + 1) if row == 1 else "")
+		var caption = "%s · %d" % [b, game.tiers[i] + 1]
 		txt(x + 78, y + 25, 100, caption, 20, PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
 		var status = "待入驻"
 		if b in Village.HELPERS:
@@ -557,36 +560,28 @@ func draw_hand():
 		mid(x + 9, 832, 163, game.specialty(id), 17, tone)
 	if game.hand.size() > 0 and game.hand.size() <= 5:
 		txt(1198, 771, 343, "野果可直接供奉，熟食配酒灵力更高。", 18, PAPER)
-		txt(1198, 812, 343, "点建筑底栏配置配方或移动建筑。", 17, MUTE)
+		txt(1198, 812, 343, "点建筑底栏管理配方、升级或拆除。", 17, MUTE)
 
 
 func draw_dialog():
 	draw_rect(Rect2(0, 0, 1600, 900), Color("081a20d9"))
 	box(Rect2(288, 201, 1024, 459), "1c3c3d", 20, "967b50", 2)
 	var b = game.buildings[plot]
-	var tier = game.tiers[plot]
 	var title = ""
 	var hint = ""
 	var row = plot / Village.COLS
 	if dialog == "build":
 		title = Village.ROWS[row][0] + "   /   选择建筑"
-		hint = "每座消耗 %d 木材，现有 %d 木材。" % [Village.BUILD_COST, game.stock["木材"]]
 		if b:
-			hint += "改建会重置等级和配方设置，保留住户。"
-	elif dialog == "manage":
-		title = (
-			"%s  ·  %d 级     /     %s"
-			% [b, tier + 1, game.describe(b, tier, game.worker_bonus(plot))]
-		)
-		hint = "田地需小妖入驻，兔子精额外产 1 粮食。"
-		if b in Village.HELPERS:
-			hint = (
-				"无需派驻。%s 入驻时，%s。"
-				% [
-					Village.YAO[Village.HELPERS[b]],
-					{"住房": "人口上限再加 1", "仓库": "各类物资上限再加 5", "招妖幡": "多一位候选"}[b]
-				]
-			)
+			title = "改建「%s」  /  选择新建筑" % b
+		var cost = game.build_cost(choices[0])
+		hint = "消耗 %d 木材" % cost["木材"]
+		if cost.has("石材"):
+			hint += " + %d 石材" % cost["石材"]
+		if b:
+			hint += "。保留住户，重置为一级和默认配方，原建筑不返还材料。"
+		else:
+			hint += "，现有 %d 木材。" % game.stock["木材"]
 	else:
 		title = "美酒招募   /   选择一位进阶小妖" if with_wine else "招妖幡   /   选择一位新伙伴"
 	mid(300, 250, 1000, title, 28, GOLD, true)
@@ -611,26 +606,7 @@ func draw_dialog():
 			if action in ["厨房", "酿酒坊"]:
 				label = "3 种配方 · " + ("熟食" if action == "厨房" else "酒水")
 			if b == action:
-				label = "当前建筑"
-		else:
-			name = action
-			if action == "升级":
-				var cost = Village.UPGRADE_COST[tier]
-				mid(x, 350, 216, "%d 木材 + %d 石材" % [cost["木材"], cost["石材"]], 21, GOLD, true)
-				label = game.describe(b, tier + 1, game.worker_bonus(plot))
-				if b == "招妖幡" and tier == 1:
-					label = "保证一位进阶小妖"
-			elif action == "改建":
-				mid(x, 350, 216, "%d 木材" % Village.BUILD_COST, 25, GOLD, true)
-				label = "选择其他村落建筑"
-			elif action == "美酒招募":
-				hut(x + 108, 350, row, b)
-				label = "%d 食物 + %d 酒水 · 全进阶" % [Village.FOOD, Village.WINE]
-			else:
-				hut(x + 108, 350, row, b)
-				label = game.recruitment_error(plot)
-				if not label:
-					label = game.describe(b, tier, game.worker_bonus(plot))
+				label = "点击重建为一级" if choices.size() == 1 else "当前建筑"
 		mid(x + 8, 410, 200, name, 23, PAPER, true)
 		mid(x + 8, 448, 200, label, 17, MUTE)
 	if dialog == "recruit":
@@ -642,11 +618,5 @@ func draw_dialog():
 		mid(570, 526, 460, ingredients + "   /   点击切换优先项", 18, PAPER)
 	else:
 		mid(315, 525, 970, hint, 18, MUTE)
-	if dialog == "manage":
-		if b in ["田地", "仓库"]:
-			box(EXTRA, "43655c" if EXTRA.has_point(pointer) else INK, 10)
-			mid(375, 610, 241, "生产配方" if b == "田地" else "保留量与目标", 18, GOLD)
-		box(MOVE, "43655c" if MOVE.has_point(pointer) else INK, 10)
-		mid(984, 610, 241, "移动建筑", 18)
 	box(BACK, "43655c" if BACK.has_point(pointer) else "2e504d", 10)
 	mid(681, 610, 238, "取消    Esc", 18)

@@ -73,6 +73,7 @@ func protected_spend(stock, cost):
 func inspect_batch(stock, key, tier, bonus, cap, limit):
 	var r = Recipes.BOOK[key]
 	var product = r.product
+	var cost = Recipes.inputs(key, tier)
 	var amount = Recipes.amount(key, tier, bonus)
 	var target = targets[product]
 	if limit > 0 and (target == 0 or limit < target):
@@ -82,27 +83,27 @@ func inspect_batch(stock, key, tier, bonus, cap, limit):
 		room = mini(room, target - stock[product])
 		if room <= 0:
 			return {"reason": "已达目标"}
-		if r.inputs and room < amount:
+		if cost and room < amount:
 			return {"reason": "超出目标"}
 	if product != "灵力":
 		room = mini(room, cap - stock[product])
 		if room <= 0:
 			return {"reason": "仓库已满"}
-		if r.inputs and room < amount:
+		if cost and room < amount:
 			return {"reason": "仓容不足"}
-	for k in r.inputs:
-		if stock[k] < r.inputs[k]:
-			return {"reason": "缺%d%s" % [r.inputs[k] - stock[k], k]}
-		if stock[k] - r.inputs[k] < reserve[k]:
+	for k in cost:
+		if stock[k] < cost[k]:
+			return {"reason": "缺%d%s" % [cost[k] - stock[k], k]}
+		if stock[k] - cost[k] < reserve[k]:
 			return {"reason": "保留" + k}
-	return {"reason": "", "amount": room}
+	return {"reason": "", "amount": room, "cost": cost}
 
 
-func apply_batch(stock, key, amount):
-	var recipe = Recipes.BOOK[key]
-	for k in recipe.inputs:
-		stock[k] -= recipe.inputs[k]
-	stock[recipe.product] += amount
+func apply_batch(stock, key, batch):
+	# 直接扣除本批次在检查仓容、保留量时用过的原料。
+	for k in batch.cost:
+		stock[k] -= batch.cost[k]
+	stock[Recipes.BOOK[key].product] += batch.amount
 
 
 # 每个生产建筑每次只做一批。为面板同时计算所有路线的阻塞原因。
@@ -125,6 +126,7 @@ func plan_step(stock, i, tier, bonus, cap, staffed):
 			if not blocked:
 				step.key = key
 				step.amount = batch.amount
+				step.cost = batch.cost
 			elif not reason:
 				reason = blocked
 		step.reasons[key] = blocked
@@ -144,7 +146,7 @@ func simulate(game, row):
 		for key in Recipes.BASIC[row]:
 			var batch = inspect_batch(stock, key, 0, 0, cap, 0)
 			if not batch.reason:
-				apply_batch(stock, key, batch.amount)
+				apply_batch(stock, key, batch)
 				base_log.append("%s +%d" % [Recipes.BOOK[key].product, batch.amount])
 			else:
 				first_block = batch.reason
@@ -156,7 +158,7 @@ func simulate(game, row):
 		var step = plan_step(stock, i, game.tiers[i], game.worker_bonus(i), cap, game.slots[i] >= 0)
 		details[i] = step
 		if step.key:
-			apply_batch(stock, step.key, step.amount)
+			apply_batch(stock, step.key, step)
 			fired.append(col)
 		elif not first_block:
 			first_block = step.status

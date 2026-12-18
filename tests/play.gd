@@ -199,7 +199,7 @@ func run():
 	ui.click(ui.tile(7).get_center())
 	ui.click(ui.choice_rect(2).get_center())
 	ui.click(ui.tile(7).get_center())
-	ui.click(ui.choice_rect(0).get_center())
+	ui.click(ui.choice_rect(ui.choices.find("升级")).get_center())
 	check(ui.game.pop_limit() == 10, "upgrade via board")
 	for i in 4:
 		ui.game.add_unit(0)
