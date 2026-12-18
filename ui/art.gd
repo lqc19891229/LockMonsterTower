@@ -122,7 +122,35 @@ func symbol(x, y, id):
 			poly(x, y, [0, -13, 5, 2, -1, 9, -5, 3], "e7fff0")
 
 
-func hut(x, y, row):
+func wheat(x, y):
+	line(x - 7, y + 14, x + 6, y - 12, "f7cd6f", 2)
+	for j in 3:
+		var a = x - 5 + j * 4
+		var b = y + 8 - j * 8
+		line(a, b, a - 4, b - 7, "d69e48", 5)
+		line(a, b, a + 8, b - 2, "f7cf76", 5)
+
+
+func hut(x, y, row, building):
+	if building == "招妖幡":
+		line(x - 19, y + 23, x - 19, y - 27, GOLD, 4)
+		line(x - 23, y - 20, x + 23, y - 20, GOLD, 3)
+		poly(x, y, [-14, -18, 18, -18, 18, 23, 2, 14, -14, 23], "cc6240")
+		mid(x - 14, y - 2, 32, "妖", 20, PAPER, true)
+		dot(x - 19, y - 28, 4, GOLD)
+		return
+	if building == "田地":
+		poly(x, y, [-32, 12, 0, -4, 32, 12, 0, 26], "a66b40")
+		for j in [-1, 0, 1]:
+			wheat(x + j * 15, y - 5 + abs(j) * 6)
+		return
+	if building == "果园":
+		line(x, y + 21, x, y - 9, "ad704a", 8)
+		for j in [-1, 1]:
+			dot(x + 11 * j, y - 6, 15, "71994d")
+		dot(x, y - 16, 15, "92b862")
+		symbol(x, y - 6, 1)
+		return
 	var accent = TONES[row]
 	box(Rect2(x - 22, y - 6, 44, 29), "c58050", 3)
 	box(Rect2(x - 8, y + 1, 16, 22), "553b34", 2)
@@ -132,7 +160,11 @@ func hut(x, y, row):
 	line(x - 32, y - 5, x, y - 26, accent, 3)
 	line(x, y - 26, x + 32, y - 5, accent, 3)
 	line(x - 25, y + 23, x + 25, y + 23, "88634c", 4)
-	symbol(x, y - 7, row)
+	if building == "仓库":
+		for j in [-1, 0, 1]:
+			box(Rect2(x + 15 * j - 7, y + 2, 14, 18), "d9a35f", 1, "643f29", 2)
+	elif building != "住房":
+		symbol(x, y - 7, row)
 
 
 func tower(x, y, level):
