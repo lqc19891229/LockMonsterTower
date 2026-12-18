@@ -17,7 +17,7 @@ func _init() -> void:
 		canvas(18,18)
 		_icon(["log","ore","grain","board","brick","coal"][i])
 		icons.append(ImageTexture.create_from_image(img))
-	for k in 12:
+	for k in range(C.BUILDINGS.size())+[C.SCAFFOLD]:
 		canvas(48,56)
 		_structure(k)
 		buildings[k]=img
@@ -110,7 +110,7 @@ func _structure(k:int) -> void:
 			box(13+j,16+5*j,19,5,"8f643e")
 			box(13+j,16+5*j,19,4,"f0bb71")
 		return
-	if k==11:
+	if k==C.SCAFFOLD:
 		for x in [6,35]:
 			box(x,20,4,30,"6d4435")
 			box(x+1,20,2,30,"d49257")
@@ -118,6 +118,9 @@ func _structure(k:int) -> void:
 			box(4,y,38,4,"66382d")
 			box(4,y,38,2,"eda259")
 		stroke(10,43,33,24,"ffcb7d",2)
+		return
+	if k>C.ROAD:
+		_special(k)
 		return
 	if k==C.FARM:
 		for j in 4:
@@ -172,6 +175,84 @@ func _structure(k:int) -> void:
 			oval(33,25,5,5,"996c4b")
 			for i in 6: stroke(33,25,33+roundi(5*cos(i*PI/3)),25+roundi(5*sin(i*PI/3)),"ffce84")
 
+func _special(k:int) -> void:
+	if k in [C.BRICKWORKS,C.CHARCOAL]:
+		var brick:=k==C.BRICKWORKS
+		for x in ([11,30] if brick else [22]):
+			box(x,13,8,25,OUT)
+			box(x+1,14,5,20,"729697" if brick else "855345")
+			box(x-2,11,12,4,OUT)
+			box(x-1,12,10,1,"f5b761")
+		oval(24,37,18,14,OUT)
+		oval(24,37,16,12,"608488" if brick else "514359")
+		for j in 4:
+			var y:=30+j*5
+			box(10,y,29,1,"384050")
+			for x in range(12+j%2*4,40,8): box(x,y,1,5,"384050")
+		oval(24,44,8,8,OUT)
+		oval(24,45,6,5,"e15029")
+		oval(23,46,3,4,"ffe16a")
+		if brick:
+			for x in [4,34]: box(x,46,10,5,"9cb8ab")
+		else:
+			for x in [9,14,35,40]:
+				oval(x,47,4,4,"342d41")
+				box(x-2,45,4,1,"857790")
+		return
+	cottage(24,46,19)
+	if k==C.LODGE:
+		cottage(24,31,14)
+		roof(24,16,16,9,"207665")
+		roof(24,31,21,9,"207665")
+		for x in [6,11,35,40]:
+			box(x,34,3,16,"945a32")
+			box(x,34,1,16,"f7d777")
+			for y in [38,45]: box(x,y,3,1,"574132")
+	elif k==C.MUSHROOM:
+		roof(24,31,21,12,"90415b")
+		for x in [10,38,17,31]:
+			var y:=45 if x in [10,38] else 49
+			box(x-2,y-5,5,6,"fff0b1")
+			oval(x,y-6,5,4,OUT)
+			oval(x,y-7,4,3,"ed593f")
+			box(x-2,y-9,2,2,"fff1ad")
+	elif k==C.FORAGER:
+		roof(24,30,20,10,"996536")
+		for x in [10,38]:
+			box(x-2,26,4,22,"603938")
+			crown(x,29,9,false)
+			for d in [-4,1,5]: oval(x+d,30+d%3,2,2,"f04532")
+	elif k==C.FORESTER:
+		roof(24,30,21,12,"306650")
+		for x in [10,17,33,40]:
+			for j in 2:
+				oval(x-2*j,47-6*j,4,4,OUT)
+				oval(x-2*j,47-6*j,3,3,"ffc372")
+				dot(x-2*j,47-6*j,"a96037")
+		stroke(16,29,30,12,"75402d",3)
+		stroke(23,12,32,19,"e1efe2",5)
+	elif k==C.QUARRY:
+		box(10,10,4,38,OUT)
+		box(11,10,2,38,"db9354")
+		stroke(12,26,29,11,"69392e",3)
+		box(7,9,33,4,OUT)
+		box(8,10,31,2,"e9a950")
+		stroke(36,13,36,28,"48333c")
+		for x in [10,18,32,40,36]:
+			var y:=28 if x==36 else 46
+			oval(x,y,6,5,"4c465d")
+			oval(x-1,y-2,4,3,"acb4b4")
+	else:
+		roof(24,31,21,12,"a44835")
+		for j in 3:
+			box(4,38+j*5,19,5,OUT)
+			box(5,39+j*5,17,3,"eca056")
+		oval(34,35,11,11,OUT)
+		oval(34,35,9,9,"9e5331")
+		for j in 8:
+			stroke(34,35,34+roundi(8*cos(j*PI/4)),35+roundi(8*sin(j*PI/4)),"ffce76",2)
+		oval(34,35,3,3,"644032")
+
 func _stamp(picture:Image,pos:Vector2i) -> void:
 	surface.blend_rect(picture,Rect2i(Vector2i.ZERO,picture.get_size()),pos)
 
@@ -205,7 +286,7 @@ func bake(s) -> void:
 				_stamp(tiles[k*12+n],q-Vector2i(4,16))
 			if s.sites.has(p):
 				var b:Dictionary=s.sites[p]
-				_stamp(buildings[b.kind if b.left==0 else 11],q-Vector2i(8,23))
+				_stamp(buildings[b.kind if b.left==0 else C.SCAFFOLD],q-Vector2i(8,23))
 func _worker(id:String) -> void:
 	var pal := ["814630","b96a38","e49c50"]
 	if id=="chestnut": pal=["573534","8c4d3b","b6703b"]

@@ -1,6 +1,8 @@
 extends RefCounted
 const C = preload("res://scripts/catalog.gd")
 const Valley = preload("res://scripts/valley.gd")
+const Blueprints = preload("res://scripts/blueprints.gd")
+var plans:Blueprints
 var map := Valley.new()
 var sites := {}
 var people := []
@@ -14,6 +16,7 @@ var carry_time := 0.0
 
 func _init(map_seed:int=1) -> void:
 	map.generate(map_seed)
+	plans=Blueprints.new(map_seed)
 	_add(C.HOME,C.FIRE,true)
 	_add(C.HOME+Vector2i(3,0),C.DEPOT,true)
 	for i in 6:
@@ -37,7 +40,10 @@ func change(bill:Dictionary,sign_v:int) -> void:
 		stock[i]+=bill[i]*sign_v
 
 func beds() -> int:
-	return 3*sites.values().filter(func(s): return s.kind==C.HUT and s.left==0).size()
+	var total:=0
+	for b in sites.values():
+		if b.left==0: total+=C.BUILDINGS[b.kind].get("beds",0)
+	return total
 
 func assigned(p:Vector2i) -> int:
 	return people.filter(func(w): return w.job==p).size()
@@ -46,7 +52,8 @@ func builders() -> int:
 	return assigned(C.NONE)
 
 func allowed(p:Vector2i,k:int) -> String:
-	if k<=C.FIRE or k>C.ROAD: return "不能建造"
+	if k<=C.FIRE or k>=C.BUILDINGS.size(): return "不能建造"
+	if not plans.is_open(k): return "尚未习得这张图纸"
 	if not map.known(p): return "砍开林地才能看清这里"
 	if sites.has(p) or map.roads.has(p): return "地块已占用"
 	if not map.clear_land(p): return "请先采完这里的资源"
@@ -186,10 +193,11 @@ func _plan(w:Dictionary) -> void:
 	var b:Dictionary=C.BUILDINGS[sites[w.job].kind]
 	if b.has("land"):
 		var near: Array=[]
-		for y in range(-C.RANGE,C.RANGE+1):
-			for x in range(-C.RANGE,C.RANGE+1):
+		var radius:int=b.get("radius",C.RANGE)
+		for y in range(-radius,radius+1):
+			for x in range(-radius,radius+1):
 				var p:Vector2i=w.job+Vector2i(x,y)
-				if x*x+y*y<=C.RANGE*C.RANGE and map.known(p) and map.tile(p)==b.land and _free_node(p):
+				if x*x+y*y<=radius*radius and map.known(p) and map.tile(p)==b.land and _free_node(p):
 					near.append(p)
 		near.sort_custom(func(a,c):return w.job.distance_squared_to(a)<w.job.distance_squared_to(c))
 		for p in near:
@@ -226,7 +234,9 @@ func _person(w:Dictionary) -> void:
 			sites[w.goal].left-=1
 			if sites[w.goal].left<=0:
 				map.revision+=1
-				last_event=C.BUILDINGS[sites[w.goal].kind].name+"建成了"
+				var kind:int=sites[w.goal].kind
+				last_event=C.BUILDINGS[kind].name+"建成了"
+				if plans.record(kind): last_event+=" · 获得一次图纸三选一"
 				_idle(w)
 		"fetch":
 			var b:Dictionary=C.BUILDINGS[sites[w.job].kind]
@@ -273,7 +283,7 @@ func objective() -> String:
 	if restored: return "灵脉已通 · 大王收到村里的第一缕妖火"
 	if heat==0: return "祭坛缺火，请补充木材或炭火"
 	if hungry>0: return "小妖饿了，请补充粮食"
-	if beds()<6: return "建造两座茅草屋，让 6 只小妖住下"
+	if beds()<6: return "备齐 6 个床位，让小妖们住下"
 	if not afford(C.DELIVERY): return "备齐 8 木板、6 砖块，接通灵脉"
 	return "点亮灵脉"
 

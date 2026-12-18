@@ -1,5 +1,6 @@
 extends Control
 const C=preload("res://scripts/catalog.gd")
+const Plans=preload("res://scripts/blueprints.gd")
 const Model=preload("res://scripts/village.gd")
 const Store=preload("res://scripts/storage.gd")
 const Art=preload("res://scripts/art.gd")
@@ -23,6 +24,13 @@ var autosave:=0.0
 var stock_labels:=[]
 var speed_controls:=[]
 var tools:=[]
+var plan_tools:=[]
+var plan_button:Button
+var layout_parent:Control
+var plan_window:Control
+var plan_status:Label
+var defer_button:Button
+var cards:=[]
 var time_l:Label
 var stats:Label
 var fire:Label
@@ -54,7 +62,9 @@ func _ready() -> void:
 	theme.default_font_size=17
 	texture_filter=TEXTURE_FILTER_NEAREST
 	if save_enabled: sim=Store.read_slot()
-	if not sim: sim=Model.new(randi_range(1,999999))
+	var fresh:bool=sim==null
+	if fresh: sim=Model.new(randi_range(1,999999))
+	layout_parent=self
 	_place(board,Rect2(0,81,1104,639))
 	board.setup(sim,art)
 	board.chosen.connect(_pick)
@@ -70,11 +80,13 @@ func _ready() -> void:
 	add_child(reset)
 	reset.confirmed.connect(_new_game)
 	reset.canceled.connect(func():speed=reset_speed)
+	_plan_window()
 	if save_enabled: get_tree().auto_accept_quit=false
 	_refresh()
+	if fresh: _open_plans()
 
 func _place(node:Control,r:Rect2) -> void:
-	add_child(node)
+	layout_parent.add_child(node)
 	node.position=r.position
 	node.size=r.size
 
@@ -173,8 +185,12 @@ func _sidebar() -> void:
 func _dock() -> void:
 	_panel(0,720,1104,180,INK)
 	_panel(0,720,1104,3,LINE)
-	note=_text(17,726,1075,33,"",16,GOLD)
-	for i in range(1,11):
+	note=_text(17,726,528,33,"",16,GOLD)
+	for i in Plans.MILESTONES.size():
+		plan_tools.append(_button(549+i*124,726,118,33,"",_use_plan.bind(i),BROWN,16))
+	plan_button=_button(922,726,170,33,"",_open_plans,PLUM,16)
+	plan_button.tooltip_text="开村、首次建成 2 种和 4 种建筑时各选一次。仓库、祭坛和道路除外。"
+	for i in range(1,C.ROAD+1):
 		var x:=13+(i-1)*99
 		var b:=_button(x,763,94,101,"",_tool.bind(i),PINE)
 		b.tooltip_text=C.BUILDINGS[i].desc+"\n"+C.cost_text(C.BUILDINGS[i].cost)
@@ -184,12 +200,102 @@ func _dock() -> void:
 	tools.append(_button(1003,763,89,101,"拆除",_tool.bind(0),PLUM,17))
 	tooltip_l=_text(13,866,1081,31,"中键拖动地图   ·   滚轮缩放   ·   左键放置或查看   ·   右键取消   ·   空格暂停",15,PALE)
 
+func _plan_window() -> void:
+	plan_window=Control.new()
+	_place(plan_window,Rect2(0,0,1440,900))
+	layout_parent=plan_window
+	_panel(0,0,1440,900,Color("0e1926a8"))
+	_panel(178,148,1092,620,Color("141d23"))
+	_panel(174,140,1092,620,LINE)
+	_panel(177,143,1086,614,INK)
+	_panel(204,168,52,52,PLUM)
+	_text(204,168,52,52,"图",29,GOLD,true)
+	_text(274,160,410,44,"桃源村 · 营造图纸",28,GOLD)
+	plan_status=_text(275,201,750,28,"",16,PALE)
+	defer_button=_button(1090,170,144,44,"稍后再选  Esc",_close_plans,BROWN,16)
+	for i in 3:
+		var x:=204+i*350
+		var button:=_button(x,251,330,409,"",_choose_plan.bind(i),Color("2c4645"))
+		var label:=_text(x+13,267,304,28,"",16,PALE,true)
+		_panel(x+88,307,154,130,Color("24393b"))
+		_panel(x+88,435,154,2,LINE)
+		var icon:=_pic(x+117,313,96,112,null)
+		var title:=_text(x+10,448,310,42,"",25,GOLD,true)
+		var desc_l:=_text(x+5,493,320,36,"",16,LIGHT,true)
+		var cost:=_text(x+7,540,316,28,"",16,PALE,true)
+		_panel(x+39,593,252,46,PLUM)
+		_text(x+39,593,252,46,"习得图纸",18,LIGHT,true)
+		cards.append({"button":button,"title":title,"icon":icon,"label":label,"desc":desc_l,"cost":cost})
+	_text(204,676,1030,31,"三选一  ·  习得后可在本局反复建造，选址时才扣除建材。",17,GOLD,true)
+	_text(204,711,1030,28,"开村、首次建成 2 种和 4 种建筑时各获得一次机会。仓库、祭坛和道路不计入。",15,PALE,true)
+	plan_window.hide()
+	layout_parent=self
+
+func _open_plans() -> void:
+	if sim.plans.available()<=0 or reset.visible: return
+	board.dragging=false
+	board.hover=C.NONE
+	plan_status.text="第 %d / %d 轮     ·     剩余 %d 次选择     ·     村落已暂停" % [
+		sim.plans.learned.size()+1,Plans.MILESTONES.size(),sim.plans.available()]
+	for i in cards.size():
+		var k:int=sim.plans.offer[i]
+		var b:Dictionary=C.BUILDINGS[k]
+		var card:Dictionary=cards[i]
+		for j in Plans.GROUPS.size():
+			if k in Plans.GROUPS[j]:
+				card.label.text=Plans.LABELS[j]+("   ·   %d 岗位" % b.slots if b.slots else "   ·   无需派工")
+		card.icon.texture=ImageTexture.create_from_image(art.buildings[k])
+		card.title.text=b.name
+		card.desc.text=b.desc
+		card.cost.text="造价    "+C.cost_text(b.cost)
+	plan_window.show()
+	_refresh()
+
+func _close_plans() -> void:
+	plan_window.hide()
+	_refresh()
+
+func _choose_plan(index:int) -> void:
+	if not plan_window.visible or index<0 or index>=sim.plans.offer.size(): return
+	var kind:int=sim.plans.offer[index]
+	if not sim.plans.choose(kind): return
+	plan_window.hide()
+	board.tool=kind
+	sim.last_event="习得%s，点击地图建造，右键可稍后再建。" % C.BUILDINGS[kind].name
+	_refresh()
+	_save()
+
+func _use_plan(index:int) -> void:
+	if index<sim.plans.learned.size(): _tool(sim.plans.learned[index])
+
+func _refresh_plans() -> void:
+	var count:int=sim.plans.available()
+	var known:int=sim.plans.learned.size()
+	plan_button.disabled=count==0
+	if count>0:
+		plan_button.text="选图纸  ·  %d 次" % count
+	elif known<Plans.MILESTONES.size():
+		plan_button.text="下轮图纸  %d / %d 种" % [sim.plans.completed.size(),Plans.MILESTONES[known]]
+	else:
+		plan_button.text="图纸已选齐"
+	for i in plan_tools.size():
+		var button:Button=plan_tools[i]
+		button.visible=i<known
+		if i<known:
+			var kind:int=sim.plans.learned[i]
+			var b:Dictionary=C.BUILDINGS[kind]
+			if button.text!=b.name:
+				button.text=b.name
+				button.tooltip_text=b.desc+"\n"+C.cost_text(b.cost)
+			button.disabled=board.tool==kind
+
 func _speed(v:int) -> void:
 	speed=v
 	if v>0: previous=v
 	_refresh()
 
 func _tool(k:int) -> void:
+	if not sim.plans.is_open(k): return
 	board.tool=k if board.tool!=k else -1
 	sim.last_event=""
 	_refresh()
@@ -233,7 +339,7 @@ func _offer() -> void:
 func _icon(k:int) -> void:
 	if k!=selected_icon:
 		selected_icon=k
-		selection_pic.texture=ImageTexture.create_from_image(art.buildings[k]) if k>=0 else null
+		selection_pic.texture=ImageTexture.create_from_image(art.buildings[k]) if k!=-1 else null
 
 func _inspect() -> void:
 	var p:Vector2i=board.selected
@@ -244,7 +350,7 @@ func _inspect() -> void:
 	extra.text=""
 	demo.hide()
 	if t>=0:
-		_icon(t if t else 11)
+		_icon(t if t else C.SCAFFOLD)
 		detail.text="建造 · "+C.BUILDINGS[t].name if t else "拆除"
 		desc.text=C.BUILDINGS[t].desc if t else "点击要拆除的建筑或道路。已投入的建材将退还。"
 		extra.text=C.cost_text(C.BUILDINGS[t].cost)+"\n按住 Shift 可连续建造" if t else "保留祭坛和最后一座仓库"
@@ -275,7 +381,7 @@ func _inspect() -> void:
 		return
 	if data.slots==0:
 		if k==C.FIRE: extra.text="1 炭火可燃 40 秒\n无炭火时自动用 1 木材燃 10 秒"
-		if k==C.HUT: extra.text="全村床位  %d / 6" % sim.beds()
+		if data.has("beds"): extra.text="全村床位  %d / 6" % sim.beds()
 		if k==C.DEPOT: extra.text="已启用仓库  %d 座" % sim.depots().size()
 		return
 	var n:int=sim.assigned(p)
@@ -293,14 +399,15 @@ func _inspect() -> void:
 
 func _refresh() -> void:
 	board.refresh()
+	_refresh_plans()
 	var elapsed:int=sim.ticks/4
-	time_l.text="%02d:%02d  ·  %s" % [elapsed/60,elapsed%60,"暂停" if speed==0 else "%d×" % speed]
+	time_l.text="%02d:%02d  ·  %s" % [elapsed/60,elapsed%60,"暂停" if speed==0 or plan_window.visible else "%d×" % speed]
 	for i in 6:
 		stock_labels[i].text=str(sim.stock[i])
 	for i in 4:
 		speed_controls[i].disabled=speed==[0,1,2,4][i]
 	for i in tools.size():
-		var k:int=(i+1)%11
+		var k:int=(i+1)%(C.ROAD+1)
 		tools[i].disabled=board.tool==k
 	stats.text="小妖  6     营造队  %d     在岗  %d\n床位  %d / 6          饥饿  %d" % [sim.builders(),6-sim.builders(),sim.beds(),sim.hungry]
 	fire.text="妖火可燃 %d 秒    ·    %d 秒后开饭" % [ceili(sim.heat/4.0),60-elapsed%60]
@@ -328,6 +435,7 @@ func _refresh() -> void:
 	_inspect()
 
 func _process(delta:float) -> void:
+	if plan_window.visible: return
 	var scroll:=Input.get_vector("ui_left","ui_right","ui_up","ui_down")
 	if scroll!=Vector2.ZERO and not reset.visible:
 		board.focus_point+=scroll*delta*500/board.zoom
@@ -345,6 +453,9 @@ func _process(delta:float) -> void:
 
 func _unhandled_key_input(e:InputEvent) -> void:
 	if not e.pressed or e.echo: return
+	if plan_window.visible:
+		if e.keycode==KEY_ESCAPE: _close_plans()
+		return
 	if e.keycode==KEY_SPACE: _speed(previous if not speed else 0)
 	if e.keycode==KEY_ESCAPE: _cancel()
 	if e.keycode==KEY_HOME: board.center_map()
@@ -364,6 +475,7 @@ func _new_game() -> void:
 	art.revision=-1
 	board.center_map()
 	_cancel()
+	_open_plans()
 	_save()
 
 func _save(manual:=false) -> void:
