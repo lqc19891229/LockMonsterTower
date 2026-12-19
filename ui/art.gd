@@ -218,59 +218,64 @@ func hut(x, y, row, building):
 		symbol(x, y - 7, Village.Recipes.BOOK[recipe].product)
 
 
-func tower(x, y, level):
+func tower(x, y, level, stage):
 	var sky = ["386260", "265a6b", "664944", "374e6e"][season_index]
 	var ridge = ["578475", "408080", "a36546", "789ab3"][season_index]
 	var valley = ["2c534b", "1c4949", "603f35", "355672"][season_index]
-	box(Rect2(x, y, 354, 224), sky, 16)
-	dot(x + 221, y + 74, 55, "e1bf83")
-	dot(x + 221, y + 74, 48, "edf6ff" if season_index == 3 else "ffe3a7")
-	for i in range(27):
-		var sx = x + 12 + (i * 73) % 322
-		var sy = y + 11 + (i * 37) % 98
-		dot(sx, sy, 0.7 + i % 3 * 0.36, "ffe5ae")
-	poly(
-		x,
-		y,
-		[0, 134, 52, 69, 106, 121, 130, 105, 214, 165, 303, 94, 354, 149, 354, 194, 0, 194],
-		ridge
-	)
-	poly(
-		x,
-		y,
-		[0, 123, 51, 147, 86, 113, 160, 171, 238, 155, 304, 128, 354, 101, 354, 200, 0, 200],
-		valley
-	)
-	for i in range(6):
+	if stage >= 3:
+		sky = ["574660", "753d45", "8b3334"][stage - 3]
+		ridge = "855055"
+		valley = "4a363d"
+	box(Rect2(x, y, 354, 128), sky, 12)
+	dot(x + 234, y + 44, 36, "d87d58" if stage >= 4 else "e1bf83")
+	dot(x + 234, y + 44, 31, "edf6ff" if season_index == 3 and stage < 4 else "ffe3a7")
+	for i in 18:
+		dot(x + 12 + (i * 73) % 322, y + 7 + (i * 37) % 54, 1, "ffe5ae")
+	# 警戒升高时天边逐渐积云，围剿时两侧出现天兵的战旗。
+	for i in stage:
+		var u = x + [47, 301, 98, 252, 147][i]
+		var v = y + [33, 24, 16, 47, 34][i]
+		var cloud = "403048" if stage >= 3 else "799999"
+		for j in 3:
+			dot(u - 15 + j * 15, v, 12 if j == 1 else 7, cloud)
+		line(u - 32, v + 5, u + 31, v + 5, cloud, 5)
+	poly(x, y, [0, 68, 52, 35, 106, 63, 130, 50, 214, 86, 303, 48, 354, 76, 354, 100, 0, 100], ridge)
+	poly(x, y, [0, 64, 51, 78, 86, 60, 160, 90, 238, 80, 304, 65, 354, 54, 354, 100, 0, 100], valley)
+	for i in 6:
 		var sx = x + [25, 52, 78, 278, 310, 330][i]
-		var sy = y + 131 + i % 3 * 11
-		line(sx, sy, sx, y + 195, INK, 4)
-		for t in range(3):
-			var w = 10 + 5 * t
-			poly(sx, sy + 12 * t, [0, -19, w, 9, -w, 9], INK)
+		var sy = y + 72 + i % 3 * 5
+		for t in 3:
+			var w = 7 + 3 * t
+			poly(sx, sy + 7 * t, [0, -14, w, 6, -w, 6], INK)
 			if season_index == 3:
-				poly(sx, sy + 12 * t, [0, -19, w * 0.65, -1, 0, -5, -w * 0.65, -1], "c1deef")
+				poly(sx, sy + 7 * t, [0, -14, w * 0.65, -1, 0, -5, -w * 0.65, -1], "c1deef")
 			elif season_index == 2:
-				poly(sx, sy + 12 * t, [0, -19, w, 6, -w, 6], "bd693d")
-	box(Rect2(x, y + 178, 354, 32), INK, 0)
-	box(Rect2(x, y + 187, 354, 37), INK, 14)
-	var cx = x + 173
-	line(cx, y + 20, cx, y + 73, GOLD, 3)
-	dot(cx, y + 19, 4, GOLD)
-	for i in range(5):
-		var cy = y + 154 - i * 25
-		var w = 43 - i * 4
-		box(Rect2(cx - w, cy, w * 2, 25), "8f4736", 1)
-		for j in [-1, 0, 1]:
-			box(Rect2(cx + j * (w - 10) - 4, cy + 5, 8, 16), "ffda77" if i < level else "432e2b", 1)
-		poly(cx, cy, [-w - 21, -4, -w, 0, 0, -20, w, 0, w + 21, -4, w + 8, 6, -w - 8, 6], "112b32")
-		line(cx - w - 12, cy + 5, cx + w + 12, cy + 5, GOLD, 2)
-		if season_index == 3:
-			line(cx - w - 12, cy - 5, cx, cy - 20, "d9effd", 4)
-			line(cx, cy - 20, cx + w + 12, cy - 5, "d9effd", 4)
+				poly(sx, sy + 7 * t, [0, -14, w, 6, -w, 6], "bd693d")
+	if stage >= 4:
 		for d in [-1, 1]:
-			dot(cx + d * (w + 10), cy + 11, 3, "ff9464")
-	mid(x + 8, y + 201, 338, Village.VOICE[level], 18, PAPER, true)
+			var u = x + 177 + d * 84
+			line(u, y + 37, u, y + 99, GOLD, 2)
+			dot(u, y + 37, 3, GOLD)
+			poly(u, y + 42, [0, 0, d * 35, 4, d * 26, 15, d * 35, 26, 0, 22], "ac3c32")
+			mid(u + d * 14 - 10, y + 54, 20, "天", 14, GOLD, true)
+	var cx = x + 173
+	line(cx, y + 9, cx, y + 32, GOLD, 2)
+	dot(cx, y + 9, 3, GOLD)
+	for i in 5:
+		var cy = y + 84 - i * 14
+		var w = 32 - i * 3
+		box(Rect2(cx - w, cy, w * 2, 15), "8f4736", 1)
+		for j in [-1, 0, 1]:
+			box(Rect2(cx + j * (w - 7) - 3, cy + 3, 6, 10), "ffda77" if i < level else "432e2b", 1)
+		poly(cx, cy, [-w - 15, -3, -w, 0, 0, -12, w, 0, w + 15, -3, w + 6, 4, -w - 6, 4], "112b32")
+		line(cx - w - 9, cy + 3, cx + w + 9, cy + 3, GOLD, 1)
+		if season_index == 3:
+			line(cx - w - 6, cy - 2, cx, cy - 12, "d9effd", 2)
+			line(cx, cy - 12, cx + w + 6, cy - 2, "d9effd", 2)
+		for d in [-1, 1]:
+			dot(cx + d * (w + 8), cy + 7, 2, "ff9464")
+	box(Rect2(x, y + 98, 354, 30), INK, 5)
+	mid(x + 8, y + 113, 338, Village.VOICE[level], 17, PAPER, true)
 
 
 # 后山资源图标。已开发地块仍显示自然资源，便于判断可迁移位置。

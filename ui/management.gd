@@ -101,6 +101,8 @@ func draw(ui):
 		ui.mid(865, y, 42, "→", 21, ui.GOLD)
 		ui.txt(927, y, 376, effect(g, b, key, right, total) + extra, 18, JADE)
 	var note = hint(g, i)
+	if b == "住房" and not full and g.waiting and not g.alert.besieged():
+		note = "升级后接引 %d 只小妖，每只入村另加 1 点警戒。" % mini(g.waiting.size(), g.BEDS[tier + 1] - g.BEDS[tier])
 	var modifiers = g.modifier_label(b, g.calendar())
 	if modifiers:
 		note = modifiers + "  ·  " + note
@@ -125,6 +127,8 @@ func draw(ui):
 			fill = "ffe1a1" if hover else ui.GOLD
 			ink = ui.INK
 			label = "升至 %d 级" % (tier + 2)
+			if not g.alert.besieged():
+				label += " · 警戒 +%d" % g.Alert.UPGRADES[tier]
 		elif action == "拆除":
 			fill = "794638" if hover else "4d3734"
 			ink = WARN

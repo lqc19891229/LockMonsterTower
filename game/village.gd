@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Alert = preload("res://game/alert.gd")
 const Seasons = preload("res://data/seasons.gd")
 const Terrain = preload("res://data/terrain.gd")
 const MOUNTAIN_SIZE = 8
@@ -65,6 +66,7 @@ var hand = [0, 1, 2, 3]
 var visitors = [4, 5, 6, 7]
 var waiting = []
 var candidates = []
+var alert = Alert.new()
 var level = 0
 var turns = 0
 var message = ""
@@ -118,8 +120,8 @@ func options_at(i):
 
 
 func calendar():
-	# 胜利界面停在最后一次结算的月份。
-	return Seasons.calendar(maxi(0, turns - int(won())), map_seed)
+	# 结局界面停在最后一次结算的月份。
+	return Seasons.calendar(maxi(0, turns - int(locked())), map_seed)
 
 
 func output_bonus(b, cal = null):
@@ -165,6 +167,59 @@ func site_label(i):
 
 func won():
 	return level == COSTS.size()
+
+
+func remaining_spirit():
+	var total = 0
+	for i in range(level, COSTS.size()):
+		total += COSTS[i]
+	return total
+
+
+func deadline_reached():
+	return alert.besieged() and alert.left(turns) == 0
+
+
+func lost():
+	return deadline_reached() and stock["灵力"] < remaining_spirit()
+
+
+func finished():
+	return won() or lost()
+
+
+# 最后一月的产出可用于解封。足额时保留手动解封和库存确认，停止其他操作。
+func locked():
+	return won() or deadline_reached()
+
+
+func hide_error(method):
+	if locked() or method < 0 or method >= Alert.COSTS.size():
+		return "当前无法隐匿。"
+	var reason = alert.hide_error(calendar().year)
+	if reason:
+		return reason
+	var cost = Alert.COSTS[method]
+	if not can_afford(cost):
+		return "材料不足，需 " + material_label(cost)
+	return ""
+
+
+func hide_aura(method):
+	if locked():
+		return false
+	var error = hide_error(method)
+	if error:
+		message = error
+		return false
+	var cost = Alert.COSTS[method]
+	for key in cost:
+		stock[key] -= cost[key]
+	var before = alert.value
+	alert.hidden_year = calendar().year
+	alert.record("隐匿", -Alert.REDUCTION, turns)
+	message = "隐匿妖气，消耗 %s，警戒降低 %d 点。次年 1 月恢复。" % [material_label(cost), before - alert.value]
+	return true
 
 
 func job_row(kind):
@@ -229,7 +284,7 @@ func move_error(source, target):
 
 
 func move_building(source, target):
-	if won():
+	if locked():
 		return false
 	var error = move_error(source, target)
 	if error:
@@ -274,7 +329,7 @@ func pay_materials(cost):
 
 
 func build(i, b):
-	if won() or i < 0 or i >= slots.size():
+	if locked() or i < 0 or i >= slots.size():
 		return false
 	if b not in options_at(i):
 		message = "此处仅可建造%s。" % "、".join(options_at(i))
@@ -296,6 +351,8 @@ func build(i, b):
 			stock[key] += cost[key]
 		message = error
 		return false
+	if not old:
+		alert.record("新建", 1, turns)
 	invested[i] = cost
 	production.plans[i] = Production.new_plan(b)
 	active.clear()
@@ -311,13 +368,14 @@ func build(i, b):
 
 
 func upgrade(i):
-	if won() or i < 0 or i >= slots.size() or not buildings[i] or tiers[i] >= UPGRADE_COST.size():
+	if locked() or i < 0 or i >= slots.size() or not buildings[i] or tiers[i] >= UPGRADE_COST.size():
 		return false
 	var cost = UPGRADE_COST[tiers[i]]
 	if not pay_materials(cost):
 		return false
 	for key in cost:
 		invested[i][key] = invested[i].get(key, 0) + cost[key]
+	alert.record("升级", Alert.UPGRADES[tiers[i]], turns)
 	tiers[i] += 1
 	if buildings[i] in Recipes.BUILDINGS:
 		var plan = production.plans[i]
@@ -335,7 +393,7 @@ func upgrade(i):
 
 
 func demolition_preview(i):
-	if won() or i < 0 or i >= buildings.size() or not buildings[i]:
+	if locked() or i < 0 or i >= buildings.size() or not buildings[i]:
 		return {"error": "没有可拆除的建筑。", "refund": {}}
 	var refund = {}
 	for key in invested[i]:
@@ -346,6 +404,8 @@ func demolition_preview(i):
 
 
 func demolish(i):
+	if locked():
+		return false
 	var preview = demolition_preview(i)
 	if preview.error:
 		message = preview.error
@@ -370,7 +430,7 @@ func demolish(i):
 
 
 func move_unit(id, target):
-	if won() or id < 0 or id >= kinds.size() or target < -1 or target >= slots.size():
+	if locked() or id < 0 or id >= kinds.size() or target < -1 or target >= slots.size():
 		return
 	var source = slots.find(id)
 	if source == target or (source == -1 and id not in hand):
@@ -412,19 +472,22 @@ func move_unit(id, target):
 
 
 func add_unit(kind):
+	if locked():
+		return
+	alert.record("入村", 1, turns)
 	hand.append(kinds.size())
 	kinds.append(kind)
 
 
 func settle_waiting():
-	while waiting and kinds.size() < pop_limit():
+	while not locked() and waiting and kinds.size() < pop_limit():
 		var kind = waiting.pop_front()
 		add_unit(kind)
 		message += " %s 已入村。" % YAO[kind]
 
 
 func recruitment_error(i, with_wine = false):
-	if won() or i < 0 or i >= slots.size() or buildings[i] != "招妖幡":
+	if locked() or i < 0 or i >= slots.size() or buildings[i] != "招妖幡":
 		return "需要先建招妖幡。"
 	if kinds.size() >= pop_limit():
 		return "人口已满，先建造或升级住房。"
@@ -436,6 +499,8 @@ func recruitment_error(i, with_wine = false):
 
 
 func offer(i, with_wine = false):
+	if locked():
+		return []
 	var error = recruitment_error(i, with_wine)
 	if error:
 		message = error
@@ -479,11 +544,15 @@ func recruit(i, kind, fruit_first = false, with_wine = false):
 
 
 func simulate():
-	return production.simulate(self)
+	var result = production.simulate(self)
+	result.alert_gain = 0
+	if result.possible and not locked() and result.calendar.remaining == 1:
+		result.alert_gain = mini(Alert.QUARTER, Alert.LIMIT - alert.value)
+	return result
 
 
 func end_turn():
-	if won():
+	if locked():
 		return false
 	var result = simulate()
 	if not result.possible:
@@ -496,6 +565,8 @@ func end_turn():
 	stock = result.stock
 	active = result.active
 	turns += 1
+	if result.alert_gain:
+		alert.record("季度", result.alert_gain, turns)
 	message = "%s  ·  口粮 %d/%d  ·  篝火 %d/%d 木  |  %s" % [
 		result.calendar.date, needs.fed, needs.need, needs.fuel, needs.due, result.label
 	]
@@ -503,11 +574,17 @@ func end_turn():
 		message += "  ·  下回合工坊、灵境每批 −%d" % production.penalty
 	if result.gathered:
 		message += "  ·  手牌小妖应急采集%s" % result.emergency
+	if result.alert_gain:
+		message += "  ·  警戒 +%d" % result.alert_gain
+	if lost():
+		message = "天兵攻破妖村，未能救出大王。还差 %d 灵力。" % (remaining_spirit() - stock["灵力"])
+	elif deadline_reached():
+		message = "天兵已至！灵力足够，立即解开剩余封印，救出大王。"
 	return true
 
 
 func unseal():
-	if won():
+	if finished():
 		return
 	if stock["灵力"] < COSTS[level]:
 		message = "还差 %d 灵力。贡品坊制作贡品，祭坛消耗贡品获得灵力。" % (COSTS[level] - stock["灵力"])
@@ -517,8 +594,11 @@ func unseal():
 	if won():
 		message = "五层封印尽解！共用 %d 回合，大王回家了。" % turns
 	else:
+		alert.record("解封", Alert.SEALS[level - 1], turns)
 		waiting.append(visitors.pop_back())
 		message = "解开「%s」！" % SEALS[level - 1]
 		settle_waiting()
-		if waiting:
+		if deadline_reached():
+			message += "天兵已至，继续解封！"
+		elif waiting:
 			message += "新伙伴在村口等候，扩建住房即可接引。"

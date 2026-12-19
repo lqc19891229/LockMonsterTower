@@ -24,6 +24,7 @@ func test_maps():
 	var missing = {"果园": 0, "稻田": 0, "采药棚": 0}
 	var starts = {}
 	var rounds = {"果园": [], "稻田": []}
+	var alerts = []
 	var played_without = {"果园": 0, "稻田": 0, "灵草": 0}
 	for n in 1000:
 		var g = Village.new(n)
@@ -111,6 +112,9 @@ func test_maps():
 				break
 		check(brewed and offered and g.won(), "industrial win seed %d" % n)
 		rounds[food].append(g.turns)
+		alerts.append(g.alert.value)
+		check(g.alert.value == mini(100, g.turns / 3 * 2 + 5 + 6 + 2 + 20), "industrial alert ledger")
+	print("通关警戒范围 ", alerts.min(), "–", alerts.max())
 	for start in rounds:
 		print(start, " turns: ", rounds[start].min(), "–", rounds[start].max())
 	check(seen.size() == 13 and starts.size() == 8, "diverse terrain and starting positions")

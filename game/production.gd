@@ -208,7 +208,8 @@ func simulate(game):
 		else:
 			producers.append(i)
 
-	var emergency = emergency_resource(game)
+	var stopped = game.locked()
+	var emergency = "" if stopped else emergency_resource(game)
 	var gathered = false
 	if emergency and game.hand and not at_target(stock, emergency):
 		stock[emergency] += 1
@@ -216,6 +217,9 @@ func simulate(game):
 		gathered = true
 
 	for i in producers + altars:
+		if stopped:
+			details[i] = {"status": "结算结束", "key": "", "amount": 0, "extra": "", "reasons": {}}
+			continue
 		var bonus = game.worker_bonus(i) + game.site_bonus(i)
 		bonus += game.output_bonus(game.buildings[i], calendar)
 		var step = plan_step(stock, i, game.tiers[i], bonus, game.slots[i] >= 0, game.kinds.size())

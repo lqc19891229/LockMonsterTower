@@ -15,6 +15,7 @@ const PAGE_LEFT = Rect2(1300, 692, 64, 48)
 const PAGE_RIGHT = Rect2(1465, 692, 64, 48)
 const PAGE_SIZE = 8
 const INVENTORY = Rect2(36, 65, 226, 32)
+var watch = preload("res://ui/alert_panel.gd").new()
 var management = preload("res://ui/management.gd").new()
 var panel = preload("res://ui/production_panel.gd").new()
 var moving = -1
@@ -128,7 +129,7 @@ func _input(event):
 	if event is InputEventMouseButton:
 		pointer = event.position
 		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-			if not dialog and moving < 0 and not game.won():
+			if not dialog and moving < 0 and not game.locked():
 				var id = unit_at(pointer)
 				if id >= 0 and id in game.slots:
 					game.move_unit(id, -1)
@@ -136,7 +137,7 @@ func _input(event):
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				origin = pointer
-				if not dialog and moving < 0 and not game.won():
+				if not dialog and moving < 0 and not game.locked():
 					pressed = unit_at(pointer)
 			else:
 				if dragging:
@@ -223,7 +224,34 @@ func finish_recruit(i, kind, priority, wine):
 		page = (game.hand.size() - 1) / PAGE_SIZE
 
 
+func restart_game():
+	game = Village.new()
+	flash = 0
+	page = 0
+	dismiss()
+
+
+func finish_month():
+	flash = 0.65 if game.end_turn() else 0.0
+	clear_selection()
+	if game.lost():
+		show_panel("defeat")
+
+
 func click(p):
+	if dialog == "alert":
+		watch.click(self, p)
+		return
+	if dialog in ["last_month", "defeat"]:
+		if CANCEL.has_point(p):
+			dismiss()
+		elif CONFIRM.has_point(p):
+			if dialog == "defeat":
+				restart_game()
+			else:
+				dismiss()
+				finish_month()
+		return
 	if dialog == "spend":
 		if CONFIRM.has_point(p):
 			pending.call()
@@ -251,10 +279,7 @@ func click(p):
 		return
 	if dialog == "reset":
 		if CONFIRM.has_point(p):
-			game = Village.new()
-			page = 0
-			flash = 0
-			dismiss()
+			restart_game()
 		elif CANCEL.has_point(p):
 			dismiss()
 		return
@@ -269,11 +294,16 @@ func click(p):
 					pick(j)
 					break
 		return
-	if RESET.has_point(p) or (game.won() and SEAL.has_point(p)):
+	if RESET.has_point(p) or (game.finished() and SEAL.has_point(p)):
 		clear_selection()
 		dialog = "reset"
 		return
-	if game.won():
+	if game.locked():
+		if not game.finished() and SEAL.has_point(p):
+			spend({"灵力": Village.COSTS[game.level]}, game.unseal)
+		return
+	if watch.BADGE.has_point(p):
+		show_panel("alert")
 		return
 	if CALENDAR.has_point(p):
 		show_panel("calendar")
@@ -288,8 +318,12 @@ func click(p):
 		spend({"灵力": Village.COSTS[game.level]}, game.unseal)
 		return
 	if END_TURN.has_point(p):
-		flash = 0.65 if game.end_turn() else 0.0
-		clear_selection()
+		if game.alert.left(game.turns) == 1:
+			var preview = game.simulate()
+			if preview.possible and preview.stock["灵力"] < game.remaining_spirit():
+				show_panel("last_month")
+				return
+		finish_month()
 		return
 	if game.hand.size() > PAGE_SIZE and (PAGE_LEFT.has_point(p) or PAGE_RIGHT.has_point(p)):
 		page += -1 if PAGE_LEFT.has_point(p) else 1
@@ -384,14 +418,14 @@ func _draw():
 		txt(x + 44, y, 44, key, 18, MUTE)
 		txt(x + 82, y, 50, game.stock[key], 20, PAPER, HORIZONTAL_ALIGNMENT_RIGHT, true)
 		var change = preview.delta[key]
-		if change and not game.won():
+		if change and not game.locked():
 			var tint = "90e0bc" if change > 0 else "ffb187"
 			mid(x + 132, y, 45, "%+d" % change, 17, tint)
 	var pop = game.kinds.size()
 	var beds = game.pop_limit()
 	var waiting = "  ·  等候 %d" % game.waiting.size() if game.waiting else ""
 	mid(1380, 46, 194, "人口 %d / %d" % [pop, beds] + waiting, 17, GOLD if pop >= beds else PAPER)
-	mid(1380, 20, 194, "第 %d 回合" % (game.turns + int(not game.won())), 18, MUTE)
+	mid(1380, 20, 194, "第 %d 回合" % (game.turns + int(not game.locked())), 18, MUTE)
 	box(RESET, "426059" if hovered(RESET) else "1e4042", 10, "62817a")
 	mid(RESET.position.x, 81, 119, "重新开始", 16)
 	for row in Village.ROWS.size():
@@ -400,7 +434,11 @@ func _draw():
 	draw_hand()
 	if dragging:
 		portrait(pointer.x, pointer.y, game.kinds[pressed], 34)
-	if dialog in ["production", "inventory", "upkeep", "calendar"]:
+	if dialog == "alert":
+		watch.draw(self)
+	elif dialog in ["last_month", "defeat"]:
+		draw_siege(preview)
+	elif dialog in ["production", "inventory", "upkeep", "calendar"]:
 		panel.draw(self)
 	elif dialog == "manage":
 		management.draw(self)
@@ -602,19 +640,38 @@ func draw_row(row, preview):
 		mid(x + 9, y + 77, 167, label + "  ›", 16, color)
 
 
+func draw_siege(preview):
+	var lost = game.lost()
+	draw_rect(Rect2(0, 0, 1600, 900), Color("091c22de"))
+	box(Rect2(467, 282, 666, 305), "402e32", 20, "ef9479", 2)
+	mid(480, 340, 640, "妖村失守" if lost else "围剿将至  ·  最后一个月", 34, GOLD, true)
+	var missing = game.remaining_spirit() - (game.stock if lost else preview.stock)["灵力"]
+	var note = "按当前安排，结算后仍差 %d 灵力，妖村将失守。" % missing
+	if lost:
+		note = "%s，天兵攻破妖村。解开 %d 层，还差 %d 灵力。" % [game.calendar().date, game.level, missing]
+	mid(492, 400, 616, note, 20, PAPER)
+	var hint = "可以返回棋盘，调整岗位或祭坛配方。" if not lost else "下次可在警戒达到 100 前隐匿妖气，争取更多时间。"
+	mid(492, 440, 616, hint, 17, MUTE)
+	box(CANCEL, "34585b" if CANCEL.has_point(pointer) else INK)
+	box(CONFIRM, PAPER if CONFIRM.has_point(pointer) else GOLD)
+	mid(636, 505, 154, "查看棋盘" if lost else "返回调整")
+	mid(810, 505, 154, "重新开始" if lost else "结束回合", 20, INK)
+
+
 func draw_seals(preview):
 	var x = 1210
 	var level = game.level
-	box(Rect2(x, 171, 354, 508), "1e4142", 16, "816f4d")
-	tower(x, 171, level)
+	watch.badge(self, preview)
+	box(Rect2(x, 267, 354, 412), "1e4142", 16, "816f4d")
+	tower(x, 267, level, game.alert.stage())
 	mid(x, 417, 354, "锁妖塔   ·   %d / 5" % level, 24, GOLD, true)
 	for j in 5:
 		var dx = x + 28 + j * 62
 		var on = level == j
 		box(Rect2(dx, 437, 51, 32), GOLD if level > j else INK, 8, GOLD if on else "47635c")
 		mid(dx, 453, 51, Village.SEALS[j], 17, INK if level > j else PAPER if on else MUTE)
-	if game.won():
-		mid(x, 495, 354, "大王重获自由！", 26, GOLD, true)
+	if game.finished():
+		mid(x, 495, 354, "大王重获自由！" if game.won() else "妖村失守", 26, GOLD, true)
 		box(SEAL, GOLD)
 		mid(x, SEAL.get_center().y, 354, "再建一座村庄", 23, INK, true)
 		return
@@ -627,12 +684,27 @@ func draw_seals(preview):
 	var ready = got >= cost
 	box(SEAL, "69ceae" if ready else "315557", 10, PAPER if hovered(SEAL) else "52716b")
 	var label = "解开「%s」" % Village.SEALS[level]
-	if ready:
-		label += "  ·  " + ("大王回家" if level == 4 else ("伙伴等候" if game.kinds.size() >= game.pop_limit() else "迎来伙伴"))
-	mid(x, SEAL.get_center().y, 354, label, 20, INK if ready else MUTE, true)
+	if level == 4:
+		label += "  ·  大王回家"
+	elif not game.alert.besieged():
+		var arrival = game.kinds.size() < game.pop_limit()
+		var gain = game.Alert.SEALS[level] + int(arrival)
+		if game.alert.value + gain >= game.Alert.LIMIT:
+			label += "  ·  触发围剿"
+		else:
+			label += "  ·  " + ("含入村 " if arrival else "") + "警戒 +%d" % gain
+	mid(x + 26, SEAL.get_center().y, 302, label, 20, INK if ready else MUTE, true)
+	if game.deadline_reached():
+		mid(x + 12, 619, 330, "灵力已足，立即解封！", 21, GOLD, true)
+		return
 	var tint = INK if preview.possible else MUTE
 	box(END_TURN, (PAPER if hovered(END_TURN) else GOLD) if preview.possible else "294946", 12, GOLD)
-	mid(x, 613, 354, "结束回合", 25, tint, true)
+	var end_label = "结束回合"
+	if game.alert.besieged():
+		end_label += "  ·  还差 %d 灵力" % maxi(0, game.remaining_spirit() - got)
+	elif preview.alert_gain and game.alert.value + preview.alert_gain == game.Alert.LIMIT:
+		end_label += "  ·  触发围剿"
+	mid(x + 26, 613, 302, end_label, 24, tint, true)
 	var summary = "%d 座开工  ·  净变化  贡品 %+d  灵力 %+d" % [
 		preview.active.size(), preview.delta["贡品"], preview.delta["灵力"]
 	]
@@ -769,5 +841,10 @@ func draw_dialog():
 		mid(570, 526, 460, ingredients + "   /   点击切换优先项", 18, PAPER)
 	else:
 		mid(315, 525, 970, hint, 18, MUTE)
+	if not game.alert.besieged():
+		var impact = "小妖入村，警戒 +1" if dialog == "recruit" else ("改建不增加警戒" if b else "新建建筑，警戒 +1")
+		if dialog == "build" and "住房" in choices and game.waiting:
+			impact += "。住房接引等候的小妖，每只另加 1 点。"
+		mid(380, 564, 840, impact, 17, GOLD)
 	box(BACK, "43655c" if BACK.has_point(pointer) else "2e504d", 10)
 	mid(681, 610, 238, "取消    Esc", 18)
