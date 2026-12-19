@@ -49,14 +49,15 @@ func test_board():
 	g.move_unit(1, 3)
 	g.move_unit(0, 3)
 	check(g.slots[0] == 1 and g.slots[3] == 0, "swap")
+	g.stock["熟食"] = 8
 	g.end_turn()
-	check(g.stock["木材"] == 7 and g.stock["野果"] == 0, "worker bonus, no free gathering")
+	check(g.stock["木材"] == 6 and g.stock["野果"] == 0, "worker bonus, no free gathering")
 	g.move_unit(0, -1)
 	g.move_unit(2, 0)
 	check(1 in g.hand and 0 in g.hand and 2 not in g.hand, "replace")
 	g.move_unit(0, 1)
 	g.end_turn()
-	check(g.stock["木材"] == 10 and g.stock["野果"] == 3, "independent caps and orchard")
+	check(g.stock["木材"] == 8 and g.stock["野果"] == 3, "independent caps and orchard")
 	g.stock["熟食"] = 10
 	g.move_unit(2, 13)
 	g.move_unit(0, -1)
@@ -67,9 +68,10 @@ func test_board():
 	g.move_unit(0, 18)
 	g.move_unit(1, 19)
 	g.end_turn()
-	check(g.stock["灵力"] == 102 and g.stock["熟食"] == 7 and g.stock["贡品"] == 1, "uncapped spirit")
+	check(g.stock["灵力"] == 102 and g.stock["熟食"] == 3 and g.stock["贡品"] == 1, "uncapped spirit")
 	g.move_unit(0, -1)
 	g.move_unit(2, -1)
+	g.stock["木材"] = 10
 	check(g.build(9, "仓库") and g.store_limit() == 20, "passive warehouse")
 	check(not g.upgrade(9) and g.stock["木材"] == 7, "stone required, wood retained")
 	g.stock["石材"] = 6
@@ -84,6 +86,7 @@ func test_board():
 	check(g.upgrade(9) and g.store_limit() == 55 and not g.upgrade(9), "max level")
 	g.move_unit(4, -1)
 	check(g.store_limit() == 50 and 4 in g.hand, "recall after expansion")
+	g.production.edible["粮食"] = false
 	g.move_unit(1, 2)
 	g.end_turn()
 	check(g.stock["粮食"] == 4, "field")
@@ -160,6 +163,7 @@ func run():
 	check(ui.game.buildings[9] == "招妖幡", "build via board")
 	ui.click(ui.card(ui.game.hand.find(1)).get_center())
 	ui.click(ui.tile(2).get_center())
+	ui.game.production.edible["粮食"] = false
 	ui.click(ui.row_summary(0).get_center())
 	check(ui.game.turns == 0, "summary does not activate a row")
 	ui.click(ui.END_TURN.get_center())
@@ -229,15 +233,20 @@ func run():
 	ui.click(ui.tile(6).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("改建")).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("采药棚")).get_center())
-	check(ui.game.buildings[6] == "采药棚" and ui.game.stock["木材"] == 1, "rebuild via menu")
+	check(ui.game.buildings[6] == "采药棚" and ui.game.stock["木材"] == 0, "rebuild via menu")
 	ui.click(ui.RESET.get_center())
 	ui.click(ui.CONFIRM.get_center())
 	ui.game = Fixture.village()
 	for i in 4:
 		ui.click(ui.card(ui.game.hand.find(i)).get_center())
-		ui.click(ui.tile([0, 2, 18, 19][i]).get_center())
+		ui.click(ui.tile([0, 2, 13, 18][i]).get_center())
 	check(ui.game.hand.is_empty(), "click to assign")
-	for i in 34:
+	for i in 90:
+		if ui.game.kinds.size() == 4:
+			ui.game.move_unit(3, 19 if ui.game.stock["贡品"] else 18)
+		else:
+			ui.game.move_unit(3, 19)
+			ui.game.move_unit(4, 18)
 		var expected = ui.game.simulate().stock
 		ui.click(ui.END_TURN.get_center())
 		check(expected == ui.game.stock and ui.game.turns == i + 1, "preview")
@@ -248,10 +257,10 @@ func run():
 	ui.queue_redraw()
 	await process_frame
 	check(
-		ui.game.won() and ui.game.hand.size() == 2 and ui.game.waiting.size() == 2,
+		ui.game.won() and ui.game.hand.size() == 1 and ui.game.waiting.size() == 2,
 		"win at full capacity"
 	)
-	check(ui.game.stock["灵力"] == 2 and ui.game.turns == 34, "carry and consume all five costs")
+	check(ui.game.stock["灵力"] == 2 and ui.game.turns >= 34, "carry and consume all five costs")
 	var old = ui.game.turns
 	ui.click(ui.END_TURN.get_center())
 	check(old == ui.game.turns, "win lock")

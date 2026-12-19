@@ -41,6 +41,8 @@ func draw(ui):
 	ui.box(Rect2(207, 73, 1186, 754), "193b3d", 20, "977e53", 2)
 	if ui.dialog == "inventory":
 		inventory(ui)
+	elif ui.dialog == "upkeep":
+		upkeep(ui)
 	else:
 		workshop(ui)
 	ui.line(248, 731, 1352, 731, "47655e")
@@ -53,7 +55,8 @@ func inventory(ui):
 	var prod = g.production
 	var simulation = g.simulate()
 	ui.txt(257, 116, 650, "全村仓库  /  生产管理", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
-	ui.txt(257, 156, 1090, "保留量保护自动生产的原料。全村目标限制所有建筑的产出，设为 0 表示不限。", 19, MUTE)
+	button(ui, Rect2(1076, 94, 266, 44), "口粮与篝火  ›", ["upkeep"], true)
+	ui.txt(257, 156, 1090, "保留量限制配方用料，口粮与篝火可动用储备。全村生产目标设为 0 表示不限。", 19, MUTE)
 	for col in [["物资", 257], ["库存 / 仓容", 407], ["预计结余", 565], ["最低保留量", 798], ["全村生产目标", 1135]]:
 		ui.txt(col[1], 193, 195, col[0], 17, GOLD)
 	for j in g.RESOURCES.size():
@@ -74,7 +77,54 @@ func inventory(ui):
 		stepper(ui, 712, y, prod.reserve[key], "reserve", key)
 		stepper(ui, 1060, y, prod.targets[key], "target", key)
 	ui.txt(257, 663, 1090, "全村净变化    " + simulation.label, 19, JADE)
-	ui.txt(257, 701, 1090, "先采集，再加工，最后由贡品坊制作贡品、祭坛供奉。同一阶段按格子从左向右结算。", 17, MUTE)
+	ui.txt(257, 701, 1090, "预计结余已扣除口粮和篝火用木。顺序为后山 → 工坊 → 贡品坊 → 祭坛 → 全村消耗。", 17, MUTE)
+
+
+func upkeep(ui):
+	var g = ui.game
+	var prod = g.production
+	var forecast = g.simulate()
+	var n = forecast.needs
+	var warn = "ff9979"
+	ui.txt(257, 116, 650, "村落  /  口粮与篝火", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
+	button(ui, Rect2(1100, 94, 242, 44), "全村仓库  ›", ["inventory"])
+	ui.txt(257, 162, 1090, "每只在岗和手牌小妖每回合吃 1 份，村口等候者不计。生产完成后按从左到右的顺序开饭。", 18, MUTE)
+	for j in prod.FOODS.size():
+		var key = prod.FOODS[j]
+		var x = 248 + j * 373
+		var on = prod.edible[key]
+		ui.box(Rect2(x, 194, 355, 135), DARK, 12, "48796b" if on else "355555")
+		ui.symbol(x + 34, 228, key)
+		ui.txt(x + 65, 228, 114, key, 23, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
+		button(ui, Rect2(x + 202, 208, 134, 40), "允许食用" if on else "禁止食用", ["food", key], on)
+		ui.txt(x + 24, 287, 307, "预计吃掉 %d 份    ·    剩余 %d 份" % [n.used.get(key, 0), forecast.stock[key]], 18, JADE if on else MUTE)
+	button(ui, Rect2(249, 350, 208, 45), "优先留饭  ·  " + ("开" if prod.protect_meals else "关"), ["protect"], prod.protect_meals)
+	ui.txt(480, 372, 865, "开启时，贡品坊会为全村留足允许食用的口粮，余粮不足时改试其他配方。", 18, CREAM)
+	var weather = "本回合寒潮" if not n.cold_in else "距寒潮 %d 回合" % n.cold_in
+	ui.box(Rect2(248, 421, 1104, 122), DARK, 12)
+	ui.txt(269, 453, 280, "第 %d 回合  ·  %s" % [g.turns + 1, weather], 19, GOLD)
+	var food = "口粮需 %d 份" % n.need
+	var fire = "篝火需 %d 木" % n.due
+	if forecast.possible:
+		food = "口粮  %d / %d 份" % [n.fed, n.need]
+		fire = "篝火  %d / %d 木" % [n.fuel, n.due]
+	ui.txt(610, 453, 300, food, 20, warn if forecast.possible and n.fed < n.need else JADE)
+	ui.txt(987, 453, 320, fire, 20, warn if forecast.possible and n.fuel < n.due else JADE)
+	var rule = "平时烧 1 木，每 %d 回合寒潮烧 2 木。口粮与篝火可动用仓库保留量。" % prod.COLD_INTERVAL
+	if "伐木场" not in g.buildings:
+		rule = "没有伐木场，篝火会留出 3 木供重建。可暂停厨房，召回一只小妖应急拾木。"
+	ui.txt(269, 506, 1055, rule, 18, MUTE)
+	var now = "本回合每批 −%d" % prod.penalty if prod.penalty else "本回合正常生产"
+	var upcoming = "下回合每批 −%d" % n.next_penalty if n.next_penalty else "下回合正常生产"
+	if not forecast.possible:
+		upcoming = "暂无产出，不推进回合、不消耗物资"
+	ui.txt(258, 570, 1080, now + "    →    " + upcoming, 21, warn if n.next_penalty else JADE)
+	ui.txt(258, 607, 1080, "缺口粮、缺燃料各使下回合工坊和灵境每批减产 1，最低产 1。补足后下一回合恢复。后山不减产。", 18, CREAM)
+	ui.txt(258, 646, 1080, "开工前库存低于下列数值时暂停对应建筑。0 表示不限，无稻田的村庄建议保持粮食不限。", 17, MUTE)
+	ui.txt(258, 693, 245, "贡品坊  ·  粮食低于", 19, GOLD)
+	stepper(ui, 489, 693, prod.stop_below["粮食"], "threshold", "粮食")
+	ui.txt(830, 693, 245, "工坊  ·  木材低于", 19, GOLD)
+	stepper(ui, 1080, 693, prod.stop_below["木材"], "threshold", "木材")
 
 
 func workshop(ui):
@@ -119,6 +169,8 @@ func workshop(ui):
 	var product = Recipes.BOOK[plan.order[0]].product
 	ui.txt(270, 225, 510, "全村库存  ·  %s    %d → %d" % [product, g.stock[product], simulation.stock[product]], 19, JADE)
 	var context = g.site_effect(i) if row == 0 else "后山  →  工坊  →  贡品坊  →  祭坛"
+	if row > 0 and prod.penalty:
+		context = "本回合每批 −%d  ·  配方列为正常产量" % prod.penalty
 	ui.txt(800, 225, 520, context, 18, MUTE)
 	ui.txt(255, 276, 1068, "从上往下选第一条可用配方，每次只做一批。点「指定」只做这一条，再点恢复自动。", 18, CREAM)
 	for j in plan.order.size():
@@ -188,8 +240,14 @@ func execute(ui, action):
 	match action[0]:
 		"done":
 			ui.dismiss()
-		"inventory":
-			ui.show_panel("inventory")
+		"inventory", "upkeep":
+			ui.show_panel(action[0])
+		"food":
+			prod.edible[action[1]] = not prod.edible[action[1]]
+		"protect":
+			prod.protect_meals = not prod.protect_meals
+		"threshold":
+			prod.stop_below[action[1]] = maxi(0, prod.stop_below[action[1]] + action[2])
 		"manage":
 			ui.manage(i)
 		"move":

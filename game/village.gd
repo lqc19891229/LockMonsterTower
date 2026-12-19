@@ -64,7 +64,7 @@ func _init(seed_value = null):
 	opening[terrain.find("松树林")] = "伐木场"
 	var food = Terrain.SITES[landscape.food].options[0]
 	opening[terrain.find(landscape.food)] = food
-	message = "本局有%s。派小妖去%s、厨房、贡品坊和祭坛，点「结束回合」。" % [landscape.food, food]
+	message = "本局有%s。先派去伐木场、%s、厨房和贡品坊。攒贡品后调人去祭坛，扩村前记得升级厨房。" % [landscape.food, food]
 	for key in RESOURCES:
 		stock[key] = 0
 	stock["木材"] = 3
@@ -458,10 +458,16 @@ func end_turn():
 		if result.emergency and not hand:
 			message = "请召回一只小妖，留在手牌中应急采集%s。" % result.emergency
 		return false
+	var needs = result.needs
+	production.penalty = needs.next_penalty
 	stock = result.stock
 	active = result.active
 	turns += 1
-	message = "第 %d 回合  ·  %d 座开工  |  %s" % [turns, active.size(), result.label]
+	message = "第 %d 回合  ·  口粮 %d/%d  ·  篝火 %d/%d 木  |  %s" % [
+		turns, needs.fed, needs.need, needs.fuel, needs.due, result.label
+	]
+	if production.penalty:
+		message += "  ·  下回合工坊、灵境每批 −%d" % production.penalty
 	if result.gathered:
 		message += "  ·  手牌小妖应急采集%s" % result.emergency
 	return true

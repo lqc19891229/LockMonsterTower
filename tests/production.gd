@@ -30,11 +30,13 @@ func test_offerings():
 	}
 	for key in cases:
 		var g = Fixture.village()
+		g.production.protect_meals = false
 		var inputs = cases[key][0]
 		g.move_unit(0, 18)
 		g.production.pin(18, key)
 		var expected = g.stock.duplicate()
 		expected["贡品"] = cases[key][1]
+		expected["木材"] -= 1
 		for ingredient in inputs:
 			g.stock[ingredient] = inputs[ingredient]
 		for ingredient in inputs:
@@ -48,6 +50,7 @@ func test_offerings():
 		check(g.stock == expected and g.turns == 1, key + " settlement")
 	var g = Fixture.village()
 	g.move_unit(3, 19)
+	g.production.protect_meals = false
 	g.stock["熟食"] = 3
 	g.stock["酒水"] = 2
 	g.stock["野果"] = 4
@@ -79,10 +82,12 @@ func test_materials():
 	check(g.stock.size() == 9 and g.build(3, "采石场"), "new mountain")
 	g.move_unit(0, 0)
 	g.move_unit(1, 3)
+	g.stock["熟食"] = 8
 	g.end_turn()
 	g.end_turn()
 	check(g.stock["石材"] == 4 and g.build(4, "采药棚"), "stone")
 	g.move_unit(2, 4)
+	g.stock["熟食"] = 8
 	g.end_turn()
 	check(g.stock["灵草"] == 2 and g.build(20, "祭坛") and g.stock["石材"] == 4, "herbs and altar")
 	g.move_unit(3, 19)
@@ -97,6 +102,8 @@ func test_materials():
 	g.stock["木材"] = 3
 	g.build(14, "酿酒坊")
 	g.move_unit(2, 14)
+	g.stock["木材"] = 4
+	g.stock["熟食"] = 10
 	g.stock["粮食"] = 5
 	g.stock["野果"] = 4
 	g.end_turn()
@@ -118,9 +125,9 @@ func test_village_turn():
 	var before = g.stock.duplicate()
 	var result = g.simulate()
 	check(result.active == [2, 13, 18, 19], "whole chain in one turn")
-	check(result.delta["粮食"] == 1 and result.delta["熟食"] == 3, "same-turn grain and meals")
+	check(result.needs.used == {"粮食": 1, "熟食": 3} and result.delta["熟食"] == 0, "same-turn grain and meals")
 	check(result.outputs[3]["贡品"] == 2 and result.delta["贡品"] == 1, "gross versus net")
-	check(result.stock["灵力"] == 3 and result.stock["木材"] == 2, "fox and fuel")
+	check(result.stock["灵力"] == 3 and result.stock["木材"] == 1, "fox and fuel")
 	g.move_building(18, 19)
 	check(g.simulate().active == [2, 13, 19, 18], "altar on left still last")
 	check(g.simulate().stock == result.stock and g.stock == before, "pure and order-independent")
@@ -144,6 +151,7 @@ func test_village_turn():
 	check(not g.simulate().possible, "no fallback when pinned")
 	g.production.pin(19, "单份供奉")
 	check(g.simulate().stock["贡品"] == 1, "retained smaller recipe")
+	g.production.edible["粮食"] = false
 	g.stock["贡品"] = 10
 	g.stock["粮食"] = 4
 	g.move_unit(1, 18)
@@ -158,6 +166,7 @@ func test_village_turn():
 	g.move_unit(1, 20)
 	g.move_unit(3, 19)
 	g.stock["粮食"] = 8
+	g.production.protect_meals = false
 	check(g.simulate().active == [18, 20, 19], "all halls run before any altar")
 	g.production.plans[18].paused = true
 	check(g.simulate().active == [20, 19], "paused halls skipped")
@@ -185,6 +194,7 @@ func test_emergency():
 	g.demolish(1)
 	check(not g.simulate().gathered, "rice field still available")
 	g.demolish(2)
+	g.production.edible["野果"] = false
 	for i in 5:
 		g.end_turn()
 	check(g.stock["野果"] == 5 and not g.simulate().gathered, "forage up to recruitment cost")
@@ -199,7 +209,7 @@ func test_fallback():
 	g.stock["灵草"] = 1
 	var before = g.stock.duplicate()
 	var result = g.simulate()
-	check(result.stock["熟食"] == 7 and result.details[13].key == "灵草饭", "herbal meal")
+	check(result.stock["熟食"] == 3 and result.details[13].key == "灵草饭", "herbal meal")
 	check(g.stock == before and g.turns == 0, "non-mutating preview")
 	p.reserve["灵草"] = 1
 	check(g.simulate().details[13].key == "炊饭", "second recipe")
@@ -208,9 +218,9 @@ func test_fallback():
 	check(
 		(
 			result.stock["野果"] == 0
-			and result.stock["木材"] == 2
+			and result.stock["木材"] == 1
 			and result.stock["粮食"] == 5
-			and result.stock["熟食"] == 5
+			and result.stock["熟食"] == 1
 		),
 		"fruit meal"
 	)
@@ -226,7 +236,7 @@ func test_fallback():
 	p.reserve["粮食"] = 0
 	p.reserve["灵草"] = 0
 
-	check(g.simulate().stock["熟食"] == 7, "only kitchen")
+	check(g.simulate().stock["熟食"] == 3, "only kitchen")
 
 	p.shift(13, "炊饭", -1)
 	check(g.simulate().details[13].key == "炊饭", "priority")
@@ -263,15 +273,17 @@ func test_caps():
 	check(g.simulate().details[13].status == "已达目标", "lower local limit")
 	p.plans[13].limit = 0
 	g.end_turn()
-	check(g.stock["熟食"] == 10 and g.stock["野果"] == 3, "exact fit")
+	check(g.stock["熟食"] == 5 and g.stock["野果"] == 3, "exact fit before five meals")
 	p.targets["熟食"] = 0
+	g.stock["熟食"] = 10
 
 	check(g.simulate().details[13].status == "仓库已满", "full warehouse")
 	g.move_unit(0, 0)
 	p.targets["木材"] = 4
 	g.end_turn()
-	check(g.stock["木材"] == 4, "gathering fits available space")
+	check(g.stock["木材"] == 3, "gathering up to four then fire")
 
+	g.move_unit(4, -1)
 	g.move_unit(0, 19)
 	g.stock["贡品"] = 1
 	p.targets["灵力"] = 1
@@ -297,7 +309,7 @@ func test_swap():
 	g.stock["木材"] = 1
 	var result = g.simulate()
 	check(
-		result.stock["熟食"] == 6 and result.details[14].status == "缺3野果",
+		result.outputs[2]["熟食"] == 6 and result.details[14].status == "缺3野果",
 		"leftmost gets scarce input"
 	)
 	check(not g.move_building(13, 19), "reject different area")
@@ -305,7 +317,7 @@ func test_swap():
 		g.move_building(13, 14) and g.slots[14] == 4 and p.plans[14].limit == 6,
 		"swap plan and worker"
 	)
-	check(g.simulate().stock["熟食"] == 5, "new order changes production")
+	check(g.simulate().outputs[2]["熟食"] == 5, "new order changes production")
 	check(g.move_building(14, 17) and g.buildings[14] == "" and not p.plans[14], "move to land")
 	p.toggle(17, "烤山果")
 	check(p.plans[13].disabled.is_empty(), "independent state")
@@ -318,6 +330,101 @@ func test_swap():
 	check(g.tiers[7] == 1 and g.slots[7] == 1 and p.plans[7].paused, "field retains tier and pause")
 	g.build(7, "采药棚")
 	check(p.plans[7].order == ["采药"] and not p.plans[7].paused, "rebuild removes stale plan")
+
+
+func test_upkeep():
+	var g = Fixture.village()
+	var p = g.production
+	g.stock["熟食"] = 2
+	g.stock["野果"] = 1
+	g.stock["粮食"] = 5
+	g.turns = 3
+	var before = g.stock.duplicate()
+	check(not g.end_turn() and g.stock == before and g.turns == 3, "idle village consumes nothing")
+	g.move_unit(0, 0)
+	p.reserve["野果"] = 1
+	p.reserve["木材"] = 7
+	var first = g.simulate()
+	check(first.needs.used == {"熟食": 2, "野果": 1, "粮食": 1}, "meal order, includes hand")
+	check(first.needs.cold_in == 1 and first.needs.fuel == 1, "normal fire, next turn cold")
+	check(first.stock["木材"] == 6 and first.stock["野果"] == 0, "upkeep can use reserves")
+	check(g.simulate() == first and g.stock == before and p.penalty == 0, "pure forecast")
+	check(g.end_turn() and g.stock == first.stock, "single settlement")
+	g.move_unit(0, -1)
+	g.move_unit(3, 19)
+	g.stock["贡品"] = 3
+	g.stock["木材"] = 1
+	p.edible["粮食"] = false
+	var cold = g.simulate()
+	check(cold.needs.cold_in == 0 and cold.needs.due == 2 and cold.needs.fuel == 1, "cold shortfall")
+	check(cold.needs.fed == 0 and cold.stock["粮食"] == 4, "forbidden grain untouched")
+	check(cold.stock["灵力"] == 3 and cold.needs.next_penalty == 2, "penalty deferred")
+	check(g.end_turn() and p.penalty == 2 and g.stock["木材"] == 0, "both shortages stack")
+	g.move_unit(0, 0)
+	g.move_unit(1, 2)
+	g.move_unit(2, 13)
+	p.reserve["木材"] = 0
+	var recovery = g.simulate()
+	check(recovery.details[0].amount == 4 and recovery.details[2].amount == 4, "harvest unaffected")
+	check(recovery.details[13].amount == 4 and recovery.details[19].amount == 1, "processing penalty")
+	check(recovery.needs.fed == 4 and recovery.needs.next_penalty == 0, "recover on fresh meals")
+	check(g.end_turn() and p.penalty == 0 and g.simulate().details[19].amount == 3, "penalty cleared")
+	g.turns = 9
+	check(g.simulate().needs.fuel == 2, "second cold wave")
+	g = Fixture.village()
+	g.move_unit(0, 0)
+	check(g.end_turn() and g.production.penalty == 1, "hunger only")
+	g.stock["木材"] = 0
+	g.move_unit(0, 2)
+	g.stock["熟食"] = 4
+	check(g.end_turn() and g.production.penalty == 1, "cold only, no cumulative debt")
+	g.move_unit(0, 19)
+	g.stock["贡品"] = 1
+	check(g.simulate().details[19].amount == 1, "minimum yield")
+	g.add_unit(4)
+	g.add_unit(5)
+	g.stock["灵力"] = 10
+	g.unseal()
+	check(g.waiting.size() == 1 and g.simulate().needs.need == 6, "exclude waiting visitors")
+
+
+func test_meal_policy():
+	var g = Fixture.village()
+	var p = g.production
+	g.move_unit(0, 18)
+	g.stock["熟食"] = 5
+	g.stock["灵草"] = 3
+	var step = g.simulate().details[18]
+	check(step.key == "灵草贡品" and step.reasons["美食贡品"] == "优先留饭", "fallback preserves meals")
+	p.pin(18, "美食贡品")
+	check(not g.simulate().possible, "pin respects meals")
+	g.stock["野果"] = 2
+	check(g.simulate().needs.fed == 4 and g.simulate().details[18].amount == 2, "exactly enough left")
+	p.edible["野果"] = false
+	check(not g.simulate().possible, "forbidden fruit does not count")
+	p.protect_meals = false
+	check(g.simulate().needs.fed == 2 and g.simulate().needs.next_penalty == 1, "risk override")
+	p.protect_meals = true
+	p.stop_below["粮食"] = 10
+	p.stop_below["木材"] = 5
+	g.stock["粮食"] = 10
+	g.stock["熟食"] = 0
+	g.move_unit(1, 13)
+	var low = g.simulate()
+	check(low.details[13].status == "木材低于5" and not low.possible, "workshop gate")
+	g.stock["木材"] = 5
+	var cooked = g.simulate()
+	check(cooked.details[13].key == "灵草饭" and cooked.details[18].status == "粮食低于10", "after cooking")
+	g.move_unit(1, -1)
+	g.stock["熟食"] = 3
+	check(g.simulate().details[18].key == "美食贡品", "at threshold")
+	g.stock["木材"] = 6
+	check(g.build(8, "仓库"), "expand capacity")
+	g.stock["木材"] = 5
+	p.targets["熟食"] = 20
+	g.stock["熟食"] = 20
+	g.move_unit(1, 13)
+	check(g.simulate().details[13].status == "已达目标", "stop cooking at 20 before meals")
 
 
 func redraw(ui):
@@ -410,6 +517,24 @@ func test_panel():
 	ui.click(ui.tile(9).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("保留量与目标")).get_center())
 	check(ui.dialog == "inventory", "warehouse access")
+	await redraw(ui)
+	press(ui, ["upkeep"])
+	await redraw(ui)
+	press(ui, ["food", "熟食"])
+	await redraw(ui)
+	press(ui, ["protect"])
+	await redraw(ui)
+	press(ui, ["threshold", "粮食", 5])
+	await redraw(ui)
+	press(ui, ["threshold", "木材", -5])
+	check(not p.edible["熟食"] and not p.protect_meals, "meal buttons")
+	check(p.stop_below == {"粮食": 5, "木材": 0}, "threshold buttons")
+	await redraw(ui)
+	press(ui, ["inventory"])
+	check(ui.dialog == "inventory", "back to warehouse")
+	ui.dismiss()
+	ui.click(ui.row_summary(1).get_center())
+	check(ui.dialog == "upkeep", "village shortcut")
 	ui.dismiss()
 	g.stock["灵力"] = 10
 	p.reserve["灵力"] = 1
@@ -422,10 +547,14 @@ func test_panel():
 	check(
 		ui.game.production.reserve["木材"] == 0 and ui.game.production.reserve["贡品"] == 0, "clean restart"
 	)
+	var fresh = ui.game.production
+	check(fresh.edible["熟食"] and fresh.protect_meals and not fresh.stop_below["粮食"], "reset policy")
 	ui.queue_free()
 
 
 func run():
+	test_upkeep()
+	test_meal_policy()
 	test_village_turn()
 	test_emergency()
 	test_offerings()

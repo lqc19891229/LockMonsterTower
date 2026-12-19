@@ -23,6 +23,7 @@ func test_maps():
 	var seen = {}
 	var missing = {"果园": 0, "稻田": 0, "采药棚": 0}
 	var starts = {}
+	var rounds = {"果园": [], "稻田": []}
 	var played_without = {"果园": 0, "稻田": 0, "灵草": 0}
 	for n in 1000:
 		var g = Village.new(n)
@@ -55,12 +56,23 @@ func test_maps():
 				played_without[b] += 1
 		if "采药棚" not in available and not extra_herbs:
 			played_without["灵草"] += 1
-		# 不注入资源或改动地形。初期用厨房做饭，木材耗尽就转去伐木。
-		g.move_unit(1, g.buildings.find(food))
-		g.move_unit(2, g.buildings.find("贡品坊"))
-		g.move_unit(3, g.buildings.find("祭坛"))
-		for t in 60:
-			g.move_unit(0, g.buildings.find("厨房" if g.stock["木材"] > 0 else "伐木场"))
+		# 实际建造采石场并升级厨房和食物建筑，先准备余粮再解封。
+		var farm = g.buildings.find(food)
+		var mine = g.terrain.find("岩石群")
+		check(g.build(mine, "采石场"), "build quarry")
+		g.move_unit(0, g.buildings.find("伐木场"))
+		g.move_unit(1, farm)
+		g.move_unit(2, g.buildings.find("厨房"))
+		g.move_unit(3, mine)
+		for t in 100:
+			var next = 13 if g.tiers[13] < 2 else farm
+			if g.tiers[next] < 2:
+				if g.stock["木材"] >= Village.UPGRADE_COST[g.tiers[next]]["木材"]:
+					check(g.upgrade(next), "upgrade kitchen or farm")
+			else:
+				g.move_unit(3, 19 if g.stock["贡品"] or g.kinds.size() > 4 else 18)
+				if g.kinds.size() > 4:
+					g.move_unit(4, 18)
 			var preview = g.simulate()
 			check(g.end_turn() and g.stock == preview.stock, "turn %d seed %d" % [t, n])
 			if g.stock["灵力"] >= Village.COSTS[g.level]:
@@ -68,6 +80,9 @@ func test_maps():
 			if g.won():
 				break
 		check(g.won(), "win seed %d" % n)
+		rounds[food].append(g.turns)
+	for start in rounds:
+		print(start, " turns: ", rounds[start].min(), "–", rounds[start].max())
 	check(seen.size() == 13 and starts.size() == 8, "diverse terrain and starting positions")
 	for b in missing:
 		check(missing[b] > 0, "optional " + b)
@@ -121,10 +136,10 @@ func test_moves():
 	check(not g.move_building(0, 3) and not g.move_building(0, 8), "wrong site and region")
 	check(g.move_building(0, 5), "move to ancient tree")
 	check(g.slots[5] == 0 and g.production.plans[5].fixed == "伐木", "worker and policy follow")
-	check(g.simulate().stock["木材"] == 7 and g.simulate().stock["灵草"] == 1, "stack bonuses")
+	check(g.simulate().outputs[0]["木材"] == 7 and g.simulate().stock["灵草"] == 1, "stack bonuses")
 	check(g.demolition_preview(5).refund == {"木材": 2}, "investment follows")
 	g.stock["灵草"] = 10
-	check(g.simulate().stock["木材"] == 7 and g.simulate().stock["灵草"] == 10, "extra full")
+	check(g.simulate().outputs[0]["木材"] == 7 and g.simulate().stock["灵草"] == 10, "extra full")
 	g.stock["灵草"] = 1
 	g.production.targets["灵草"] = 1
 	check(g.simulate().stock["灵草"] == 1 and g.simulate().details[5].extra == "", "extra target")
@@ -132,12 +147,12 @@ func test_moves():
 	g.stock["木材"] = 10
 	check(not g.simulate().possible, "no extra when main is full")
 	g.stock["木材"] = 9
-	check(g.simulate().stock["木材"] == 10 and g.simulate().stock["灵草"] == 2, "partial main")
+	check(g.simulate().stock["木材"] == 9 and g.simulate().stock["灵草"] == 2, "partial main")
 	g.stock["木材"] = 0
 	g.production.plans[5].paused = true
 	check(not g.simulate().possible, "no extra when paused")
 	g.production.plans[5].paused = false
-	check(g.move_building(5, 0) and g.simulate().stock["木材"] == 5, "bonus stays on land")
+	check(g.move_building(5, 0) and g.simulate().outputs[0]["木材"] == 5, "bonus stays on land")
 
 	g = Fixture.village()
 	check(g.build(6, "采药棚"), "develop flower valley")
@@ -167,7 +182,7 @@ func test_board():
 	ui.click(ui.choice_rect(0).get_center())
 	ui.click(ui.card(1).get_center())
 	ui.click(ui.tile(7).get_center())
-	check(g.simulate().stock["粮食"] == 5, "rabbit and valley")
+	check(g.simulate().outputs[0]["粮食"] == 5, "rabbit and valley")
 	ui.click(ui.tile(7).position + Vector2(120, 78))
 	check(ui.dialog == "manage" and "改建" in ui.choices, "occupied tile footer")
 	ui.click(ui.choice_rect(ui.choices.find("移动建筑")).get_center())

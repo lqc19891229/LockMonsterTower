@@ -75,6 +75,14 @@ func test_production():
 					check(text.ends_with("%d%s" % [expected[r.product], r.product]), key + " label")
 					for resource in inputs:
 						check("%d%s" % [inputs[resource], resource] in text, key + " cost label")
+					# 按独立的正常批次验证，补足生活物资，扣除本轮的实际消耗。
+					g.production.penalty = 0
+					g.production.protect_meals = false
+					var fuel = 2 if (g.turns + 1) % 5 == 0 else 1
+					g.stock["木材"] += fuel
+					g.stock["熟食"] += 4 if r.product != "熟食" else 0
+					if r.product == "熟食":
+						expected["熟食"] -= 4
 					var result = g.simulate()
 					check(result.stock == expected, key + " preview")
 					g.end_turn()
@@ -141,7 +149,7 @@ func test_safeguards():
 	check(not g.simulate().possible, "upgraded full batch respects target")
 	g.production.plans[13].limit = 7
 	g.end_turn()
-	check(g.stock["粮食"] == 1 and g.stock["熟食"] == 7, "reduced inputs with reserve")
+	check(g.stock["粮食"] == 1 and g.stock["熟食"] == 3, "reduced inputs with reserve, then four meals")
 
 
 func choose(ui, action):

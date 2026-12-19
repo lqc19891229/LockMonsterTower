@@ -229,7 +229,7 @@ func click(p):
 		elif CANCEL.has_point(p):
 			dismiss()
 		return
-	if dialog in ["production", "inventory"]:
+	if dialog in ["production", "inventory", "upkeep"]:
 		panel.click(self, p)
 		return
 	if dialog == "demolish":
@@ -272,6 +272,9 @@ func click(p):
 		dialog = "reset"
 		return
 	if game.won():
+		return
+	if row_summary(1).has_point(p):
+		show_panel("upkeep")
 		return
 	if INVENTORY.has_point(p) or STOCK_BAR.has_point(p):
 		show_panel("inventory")
@@ -321,7 +324,7 @@ func _draw():
 	line(0, 105, 1600, 105, "44615a")
 	txt(35, 35, 275, "大王，等我！", 37, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
 	box(INVENTORY, "43655a" if hovered(INVENTORY) else "244b49", 7, "537a6a")
-	mid(36, 81, 226, "全村仓库  ·  预计净变化  ›", 16, PAPER)
+	mid(36, 81, 226, "全村仓库  ·  口粮与篝火  ›", 16, PAPER)
 	var preview = game.simulate()
 	var limit = game.store_limit()
 	for k in Village.RESOURCES.size():
@@ -352,7 +355,7 @@ func _draw():
 	draw_hand()
 	if dragging:
 		portrait(pointer.x, pointer.y, game.kinds[pressed], 34)
-	if dialog in ["production", "inventory"]:
+	if dialog in ["production", "inventory", "upkeep"]:
 		panel.draw(self)
 	elif dialog == "manage":
 		management.draw(self)
@@ -439,7 +442,22 @@ func draw_row(row, preview):
 	var tone = TONES[row]
 	box(r, "183539", 13, "355652")
 	box(Rect2(32, y + 14, 4, r.size.y - 28), tone, 2)
-	mid(34, y + 21, 178, data[0] + " · " + data[1], 22, tone, true)
+	if row == 1:
+		var needs = preview.needs
+		var weather = "寒潮" if not needs.cold_in else "晴天"
+		if needs.cold_in == 1:
+			weather = "下回合寒潮"
+		box(r.grow(-2), "365855" if hovered(r) else "234444", 11, tone)
+		mid(40, y + 20, 166, "村落 · " + weather + "  ›", 19, tone, true)
+		var food = "口粮需 %d 份" % needs.need
+		var fire = "篝火需 %d 木" % needs.due
+		if preview.possible:
+			food = "口粮  %d / %d" % [needs.fed, needs.need]
+			fire = "篝火  %d / %d 木" % [needs.fuel, needs.due]
+		mid(40, y + 50, 166, food, 18, "ff956d" if preview.possible and needs.fed < needs.need else PAPER)
+		mid(40, y + 76, 166, fire, 18, "ff956d" if preview.possible and needs.fuel < needs.due else PAPER)
+	else:
+		mid(34, y + 21, 178, data[0] + " · " + data[1], 22, tone, true)
 	if row == 0:
 		mid(40, y + 51, 166, "八处资源  ·  两处特殊", 15, GOLD)
 		line(53, y + 71, 192, y + 71, "41655c")
@@ -458,14 +476,12 @@ func draw_row(row, preview):
 		for i in Village.MOUNTAIN_SIZE:
 			draw_mountain(i, preview)
 		return
-	if row == 1:
-		mid(40, y + 51, 166, "床位  %d / %d" % [game.kinds.size(), game.pop_limit()], 17, MUTE)
-		mid(40, y + 76, 166, "每种仓容  %d" % game.store_limit(), 17, MUTE)
-	else:
+	if row > 1:
 		var produced = []
 		for k in preview.outputs[row]:
 			produced.append("%s +%d" % [k, preview.outputs[row][k]])
-		mid(40, y + 50, 166, "本行产出", 15, MUTE)
+		var cut = game.production.penalty
+		mid(40, y + 50, 166, "本回合每批 −%d" % cut if cut else "本行产出", 15, "ff956d" if cut else MUTE)
 		mid(40, y + 76, 166, "  ".join(produced) if produced else "暂无产出", 17, MUTE)
 	var first_plot = true
 	for col in Village.row_size(row):
@@ -578,6 +594,15 @@ func draw_seals(preview):
 			summary = "召回一只小妖应急采集" + preview.emergency
 	elif preview.gathered:
 		summary = "%d 座开工  ·  应急采集%s +1" % [preview.active.size(), preview.emergency]
+	if preview.possible and preview.needs.next_penalty:
+		var n = preview.needs
+		var missing = []
+		if n.fed < n.need:
+			missing.append("缺 %d 口粮" % (n.need - n.fed))
+		if n.fuel < n.due:
+			missing.append("缺 %d 木" % (n.due - n.fuel))
+		summary = "、".join(missing) + "  ·  下回合每批 −%d" % n.next_penalty
+		tint = "883a26"
 	mid(x, 607, 354, summary, 16, tint)
 
 
@@ -633,7 +658,7 @@ func draw_hand():
 		mid(x + 9, 832, 163, game.specialty(id), 17, tone)
 	if game.hand.size() > 0 and game.hand.size() <= 5:
 		txt(1198, 771, 343, "原料 → 贡品坊 → 祭坛 → 灵力", 18, PAPER)
-		txt(1198, 812, 343, "上方显示库存和本回合预计净变化。", 17, MUTE)
+		txt(1198, 812, 343, "点左侧「村落」调整口粮，查看寒潮。", 17, MUTE)
 
 
 func draw_dialog():
