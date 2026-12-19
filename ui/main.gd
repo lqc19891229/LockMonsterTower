@@ -4,7 +4,7 @@ const HAND = Rect2(32, 718, 1536, 156)
 const SEAL = Rect2(1232, 487, 310, 55)
 const END_TURN = Rect2(1232, 555, 310, 70)
 const STOCK_BAR = Rect2(280, 6, 1095, 94)
-const RESET = Rect2(1418, 36, 119, 47)
+const RESET = Rect2(1418, 65, 119, 32)
 const CONFIRM = Rect2(810, 479, 154, 52)
 const CANCEL = Rect2(636, 479, 154, 52)
 const BACK = Rect2(681, 587, 238, 47)
@@ -328,23 +328,23 @@ func _draw():
 	var preview = game.simulate()
 	for k in Village.RESOURCES.size():
 		var key = Village.RESOURCES[k]
-		var x = 280 + (k % 5) * 220
-		var y = 29 + (k / 5) * 48
-		box(Rect2(x, y - 21, 212, 42), "102c30", 10, "385753")
+		var x = 280 + (k % 6) * 183
+		var y = 29 + (k / 6) * 48
+		box(Rect2(x, y - 21, 177, 42), "102c30", 10, "385753")
 		symbol(x + 22, y, key)
 		txt(x + 44, y, 44, key, 18, MUTE)
-		txt(x + 88, y, 64, game.stock[key], 20, PAPER, HORIZONTAL_ALIGNMENT_RIGHT, true)
+		txt(x + 82, y, 50, game.stock[key], 20, PAPER, HORIZONTAL_ALIGNMENT_RIGHT, true)
 		var change = preview.delta[key]
 		if change and not game.won():
 			var tint = "90e0bc" if change > 0 else "ffb187"
-			mid(x + 156, y, 52, "%+d" % change, 17, tint)
+			mid(x + 132, y, 45, "%+d" % change, 17, tint)
 	var pop = game.kinds.size()
 	var beds = game.pop_limit()
 	var waiting = "  ·  等候 %d" % game.waiting.size() if game.waiting else ""
-	mid(1160, 77, 212, "人口 %d / %d" % [pop, beds] + waiting, 20, GOLD if pop >= beds else PAPER)
+	mid(1380, 46, 194, "人口 %d / %d" % [pop, beds] + waiting, 17, GOLD if pop >= beds else PAPER)
 	mid(1380, 20, 194, "第 %d 回合" % (game.turns + int(not game.won())), 18, MUTE)
 	box(RESET, "426059" if hovered(RESET) else "1e4042", 10, "62817a")
-	mid(RESET.position.x, 59, 119, "重新开始", 18)
+	mid(RESET.position.x, 81, 119, "重新开始", 16)
 	for row in Village.ROWS.size():
 		draw_row(row, preview)
 	draw_seals(preview)
@@ -477,8 +477,14 @@ func draw_row(row, preview):
 		for k in preview.outputs[row]:
 			produced.append("%s +%d" % [k, preview.outputs[row][k]])
 		var cut = game.production.penalty
-		mid(40, y + 50, 166, "本回合每批 −%d" % cut if cut else "本行产出", 15, "ff956d" if cut else MUTE)
-		mid(40, y + 76, 166, "  ".join(produced) if produced else "暂无产出", 17, MUTE)
+		if produced.size() > 2:
+			for j in produced.size():
+				mid(39 + (j % 2) * 84, y + 42 + (j / 2) * 21, 84, produced[j], 15, PAPER)
+			if cut:
+				mid(123, y + 84, 84, "每批 −%d" % cut, 15, "ff956d")
+		else:
+			mid(40, y + 50, 166, "本回合每批 −%d" % cut if cut else "本行产出", 15, "ff956d" if cut else MUTE)
+			mid(40, y + 76, 166, "  ".join(produced) if produced else "暂无产出", 17, MUTE)
 	var first_plot = true
 	for col in Village.row_size(row):
 		var i = Village.row_start(row) + col
@@ -499,9 +505,9 @@ func draw_row(row, preview):
 				mid(x, y + 48, 185, "移到这里", 19, GOLD)
 			elif focus or first_plot:
 				mid(x, y + 21, 185, "＋", 26, GOLD if focus else "76968b")
-				mid(x, y + 49, 185, ["建设采集点", "住房 / 招妖幡", "厨房 / 酿酒坊", "贡品坊 / 祭坛"][row], 18, MUTE)
-				var price = "%d 木材" % Village.BUILD_COST + (" 起" if row == 3 else "")
-				mid(x, y + 76, 185, price, 16, GOLD if game.stock["木材"] >= Village.BUILD_COST else MUTE)
+				mid(x, y + 49, 185, ["", "住房 / 招妖幡", "食物与建材加工", "贡品坊 / 祭坛"][row], 18, MUTE)
+				var price = ["", "2 木板起", "查看 5 种工坊", "4 木板 + 2 石砖起"][row]
+				mid(x, y + 76, 185, price, 16, GOLD)
 			else:
 				mid(x, y + 44, 185, "＋", 32, "597c73")
 				for j in 4:
@@ -670,7 +676,9 @@ func draw_dialog():
 			title = "改建「%s」  /  选择新建筑" % b
 		if row == 0:
 			title = "%s  /  %s  ·  %s" % [game.terrain[plot], "改建" if b else "选择建筑", game.site_effect(plot)]
-		hint = "现有 %d 木材、%d 石材。" % [game.stock["木材"], game.stock["石材"]]
+		hint = "现有 %d 木材、%d 木板、%d 石砖。" % [game.stock["木材"], game.stock["木板"], game.stock["石砖"]]
+		if row == 2 and not b:
+			hint += "工坊从左向右生产，锯木坊放在木器坊左侧可当回合制桶。"
 		if b:
 			hint += "保留住户，重置为一级和默认配方，原建筑不返还材料。"
 	else:
@@ -693,10 +701,8 @@ func draw_dialog():
 		elif dialog == "build":
 			hut(x + 108, 338, row, action)
 			var cost = game.build_cost(action)
-			var price = "%d 木材" % cost["木材"]
-			if cost.has("石材"):
-				price += " + %d 石材" % cost["石材"]
-			mid(x, 379, 216, "建造  " + price, 16, GOLD)
+			var price = game.material_label(cost)
+			mid(x, 379, 216, "建造  " + price, 16, GOLD if game.can_afford(cost) else "ff9979")
 			name = action
 			label = game.describe(action, 0, game.site_bonus(plot))
 			if game.extra_product(plot):

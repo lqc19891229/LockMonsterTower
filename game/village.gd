@@ -5,17 +5,34 @@ const MOUNTAIN_SIZE = 8
 const COLS = 5
 const BOARD_SIZE = MOUNTAIN_SIZE + 3 * COLS
 const BUILD_COST = 3
-const ALTAR_STONE = 2
-const UPGRADE_COST = [{"木材": 5, "石材": 1}, {"木材": 8, "石材": 2}]
+# 后山与厨房只需基础木材，锯木坊、石匠坊不依赖其自身产品。
+const SPECIAL_COSTS = {
+	"锯木坊": {"木材": 4},
+	"石匠坊": {"木材": 4},
+	"住房": {"木板": 2},
+	"招妖幡": {"木板": 3},
+	"木器坊": {"木板": 3},
+	"酿酒坊": {"木板": 3, "石砖": 2},
+	"贡品坊": {"木板": 4, "石砖": 2},
+	"祭坛": {"木板": 4, "石砖": 4}
+}
+const UPGRADE_COST = [{"木板": 3, "石砖": 1}, {"木板": 5, "石砖": 3}]
+const SOURCES = {
+	"木材": "在松树林建伐木场", "石材": "在岩石群建采石场",
+	"木板": "在工坊用锯木坊加工木材", "石砖": "在工坊用石匠坊加工石材"
+}
 const WINE = 2
 const BASE_POP = 6
 const FOOD = 5
-const RESOURCES = ["木材", "石材", "野果", "粮食", "灵草", "熟食", "酒水", "贡品", "灵力"]
+const RESOURCES = [
+	"木材", "石材", "木板", "石砖", "木桶", "灵草",
+	"野果", "粮食", "熟食", "酒水", "贡品", "灵力"
+]
 const ROWS = [["后山", "采集"], ["村落", "保障"], ["工坊", "加工"], ["灵境", "供奉"]]
 const OPTIONS = [
 	["伐木场", "果园", "稻田", "采石场", "采药棚"],
 	["住房", "招妖幡"],
-	["厨房", "酿酒坊"],
+	["厨房", "酿酒坊", "锯木坊", "石匠坊", "木器坊"],
 	["贡品坊", "祭坛"]
 ]
 const Recipes = preload("res://data/recipes.gd")
@@ -62,7 +79,7 @@ func _init(seed_value = null):
 	opening[terrain.find("松树林")] = "伐木场"
 	var food = Terrain.SITES[landscape.food].options[0]
 	opening[terrain.find(landscape.food)] = food
-	message = "本局有%s。先派去伐木场、%s、厨房和贡品坊。攒贡品后调人去祭坛，扩村前记得升级厨房。" % [landscape.food, food]
+	message = "本局有%s。先派去伐木场、%s和厨房。建采石场，再用锯木坊和石匠坊制作升级材料。" % [landscape.food, food]
 	for key in RESOURCES:
 		stock[key] = 0
 	stock["木材"] = 3
@@ -205,19 +222,28 @@ func move_building(source, target):
 
 
 func build_cost(b):
-	var cost = {"木材": BUILD_COST}
-	if b == "祭坛":
-		cost["石材"] = ALTAR_STONE
-	return cost
+	# 每座建筑独立累计投入，升级不能改写其他建筑的价格或返还量。
+	return SPECIAL_COSTS.get(b, {"木材": BUILD_COST}).duplicate()
+
+
+static func material_label(cost, available = {}):
+	var parts = []
+	for key in cost:
+		parts.append("%d %s" % [available.get(key, cost[key]), key])
+	return " + ".join(parts)
+
+
+func can_afford(cost):
+	for key in cost:
+		if stock[key] < cost[key]:
+			return false
+	return true
 
 
 func pay_materials(cost):
 	for key in cost:
 		if stock[key] < cost[key]:
-			message = (
-				"还缺 %d %s，先去后山%s。"
-				% [cost[key] - stock[key], key, "在岩石群或矿山建采石场" if key == "石材" else "采集"]
-			)
+			message = "还缺 %d %s，先%s。" % [cost[key] - stock[key], key, SOURCES[key]]
 			return false
 	for key in cost:
 		stock[key] -= cost[key]

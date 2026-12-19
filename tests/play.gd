@@ -74,9 +74,10 @@ func test_board():
 	g.move_unit(2, -1)
 	g.stock["木材"] = 10
 	check(not g.build(9, "仓库") and g.stock["木材"] == 10, "retired building unavailable")
+	g.stock["木板"] = 18
 	check(g.build(9, "住房") and g.pop_limit() == 8, "passive housing")
-	check(not g.upgrade(9) and g.stock["木材"] == 7, "stone required, wood retained")
-	g.stock["石材"] = 6
+	check(not g.upgrade(9) and g.stock["木板"] == 16, "bricks required, planks retained")
+	g.stock["石砖"] = 8
 	check(g.upgrade(9) and g.pop_limit() == 10, "upgrade housing")
 	g.add_unit(5)
 	g.move_unit(4, 1)
@@ -92,11 +93,12 @@ func test_board():
 	g.upgrade(2)
 	g.upgrade(2)
 	g.end_turn()
-	check(g.stock["粮食"] == 11 and g.stock["石材"] == 0, "field upgrades")
+	check(g.stock["粮食"] == 11 and g.stock["石砖"] == 0, "field upgrades")
 
 
 func test_recruit():
 	var g = Fixture.village()
+	g.stock["木板"] = 3
 	check(g.build(9, "招妖幡"), "banner")
 	check(g.offer(9).is_empty(), "not enough food")
 	g.stock["野果"] = 6
@@ -113,11 +115,10 @@ func test_recruit():
 	g.move_unit(kind, 1)
 	check(g.slots[0] == 4 and g.slots[1] == kind, "duplicates are independent")
 	g.stock["野果"] = 8
-	g.stock["木材"] = 10
-	g.stock["石材"] = 4
+	g.stock["木板"] = 8
+	g.stock["石砖"] = 4
 	g.upgrade(9)
 	check(g.offer(9).size() == 3, "banner level 2")
-	g.stock["木材"] = 10
 	g.upgrade(9)
 	g.move_unit(3, 9)
 	offer = g.offer(9)
@@ -130,7 +131,8 @@ func test_recruit():
 	for i in 3:
 		g.unseal()
 	check(g.waiting.size() == 3 and g.kinds.size() == 6, "seals at full pop")
-	g.stock["木材"] = 10
+	g.stock["木板"] = 8
+	g.stock["石砖"] = 1
 	g.build(10, "住房")
 	check(g.kinds.size() == 8 and g.waiting.size() == 1, "fill beds")
 	g.move_unit(1, 10)
@@ -154,6 +156,7 @@ func run():
 	check(ui.game.slots[0] == 0, "drag")
 	mouse(ui, ui.tile(0).get_center(), true, MOUSE_BUTTON_RIGHT)
 	check(ui.game.hand.has(0), "recall")
+	ui.game.stock["木板"] = 3
 	ui.click(ui.tile(9).get_center())
 	ui.queue_redraw()
 	await process_frame
@@ -208,8 +211,8 @@ func run():
 		),
 		"wine with fruit first"
 	)
-	ui.game.stock["木材"] = 10
-	ui.game.stock["石材"] = 1
+	ui.game.stock["木板"] = 5
+	ui.game.stock["石砖"] = 1
 	ui.click(ui.tile(10).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("住房")).get_center())
 	ui.click(ui.tile(10).get_center())

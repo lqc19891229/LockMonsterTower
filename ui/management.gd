@@ -105,10 +105,10 @@ func draw(ui):
 		ui.txt(280, footer + 69, 750, "已达三级", 21, ui.GOLD)
 	else:
 		var cost = g.UPGRADE_COST[tier]
-		var price = "升级消耗    %d 木材  +  %d 石材" % [cost["木材"], cost["石材"]]
+		var price = "升级消耗    " + g.material_label(cost)
 		ui.txt(280, footer + 69, 330, price, 20, ui.GOLD)
-		var enough = g.stock["木材"] >= cost["木材"] and g.stock["石材"] >= cost["石材"]
-		var stock = "现有    %d 木材  /  %d 石材" % [g.stock["木材"], g.stock["石材"]]
+		var enough = g.can_afford(cost)
+		var stock = "现有    " + g.material_label(cost, g.stock)
 		ui.txt(645, footer + 69, 435, stock, 18, ui.MUTE if enough else WARN)
 	ui.line(278, footer + 99, 1322, footer + 99, "47655e")
 	for action in buttons:

@@ -56,21 +56,20 @@ func inventory(ui):
 	var simulation = g.simulate()
 	ui.txt(257, 116, 650, "全村库存  /  生产管理", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
 	button(ui, Rect2(1076, 94, 266, 44), "口粮与篝火  ›", ["upkeep"], true)
-	ui.txt(257, 156, 1090, "库存无上限。开工前达到目标就暂停，最后一批可超过目标。0 表示不限。", 19, MUTE)
+	ui.txt(257, 156, 1090, "库存无上限，0 表示不限。开工前达标即停，最后一批可超目标。口粮与篝火可动用保留量。", 19, MUTE)
 	for col in [["物资", 257], ["当前库存", 407], ["预计结余", 565], ["最低保留量", 798], ["全村生产目标", 1135]]:
 		ui.txt(col[1], 193, 195, col[0], 17, GOLD)
 	for j in g.RESOURCES.size():
 		var key = g.RESOURCES[j]
-		var y = 235 + 47 * j
-		ui.box(Rect2(244, y - 22, 1112, 44), DARK, 9)
+		var y = 228 + 40 * j
+		ui.box(Rect2(244, y - 19, 1112, 38), DARK, 9)
 		ui.symbol(275, y, key)
 		ui.txt(306, y, 90, key, 21, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
 		ui.mid(407, y, 87, g.stock[key], 20, CREAM)
 		ui.mid(567, y, 87, simulation.stock[key], 20, JADE)
 		stepper(ui, 712, y, prod.reserve[key], "reserve", key)
 		stepper(ui, 1060, y, prod.targets[key], "target", key)
-	ui.txt(257, 663, 1090, "全村净变化    " + simulation.label, 19, JADE)
-	ui.txt(257, 701, 1090, "保留量限制配方用料，口粮与篝火可动用储备。预计结余已扣除全村消耗。", 17, MUTE)
+	ui.txt(257, 707, 1090, "全村净变化    " + simulation.label, 19, JADE)
 
 
 func upkeep(ui):
@@ -105,7 +104,7 @@ func upkeep(ui):
 	ui.txt(987, 453, 320, fire, 20, warn if forecast.possible and n.fuel < n.due else JADE)
 	var rule = "平时烧 1 木，每 %d 回合寒潮烧 2 木。口粮与篝火可动用保留量。" % prod.COLD_INTERVAL
 	if "伐木场" not in g.buildings:
-		rule = "没有伐木场，篝火会留出 3 木供重建。可暂停厨房，召回一只小妖应急拾木。"
+		rule = "没有伐木场，篝火会留出 3 木供重建。可暂停厨房和锯木坊，召回一只小妖拾木。"
 	ui.txt(269, 506, 1055, rule, 18, MUTE)
 	var now = "本回合每批 −%d" % prod.penalty if prod.penalty else "本回合正常生产"
 	var upcoming = "下回合每批 −%d" % n.next_penalty if n.next_penalty else "下回合正常生产"
@@ -166,12 +165,14 @@ func workshop(ui):
 		context = "本回合每批 −%d  ·  配方列为正常产量" % prod.penalty
 	ui.txt(800, 225, 520, context, 18, MUTE)
 	ui.txt(255, 276, 1068, "从上往下选第一条可用配方，每次只做一批。点「指定」只做这一条，再点恢复自动。", 18, CREAM)
+	var spacing = 36 if plan.order.size() > 7 else 46
+	var height = spacing - 4
 	for j in plan.order.size():
 		var key = plan.order[j]
-		var y = 319 + j * 46
+		var y = 296 + spacing / 2 + j * spacing
 		var used = step.key == key
 		ui.box(
-			Rect2(248, y - 22, 1104, 44), "214f49" if used else DARK, 9, JADE if used else "345555"
+			Rect2(248, y - spacing / 2 + 1, 1104, spacing - 2), "214f49" if used else DARK, 9, JADE if used else "345555"
 		)
 		ui.mid(251, y, 53, str(j + 1), 19, GOLD, true)
 		ui.txt(305, y, 96, key, 19, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
@@ -187,22 +188,22 @@ func workshop(ui):
 		ui.mid(695, y, 143, state, 17, JADE if used else MUTE)
 		button(
 			ui,
-			Rect2(845, y - 20, 108, 40),
+			Rect2(845, y - height / 2, 108, height),
 			"已禁用" if key in plan.disabled else "已启用",
 			["enable", key],
 			key not in plan.disabled
 		)
 		button(
 			ui,
-			Rect2(967, y - 20, 125, 40),
+			Rect2(967, y - height / 2, 125, height),
 			"已指定" if plan.fixed == key else "指定",
 			["pin", key],
 			plan.fixed == key
 		)
 		if j > 0:
-			button(ui, Rect2(1110, y - 20, 102, 40), "上移", ["shift", key, -1])
+			button(ui, Rect2(1110, y - height / 2, 102, height), "上移", ["shift", key, -1])
 		if j + 1 < plan.order.size():
-			button(ui, Rect2(1225, y - 20, 102, 40), "下移", ["shift", key, 1])
+			button(ui, Rect2(1225, y - height / 2, 102, height), "下移", ["shift", key, 1])
 	ui.txt(256, 646, 235, "本建筑目标 · " + product, 19, GOLD)
 	stepper(ui, 469, 646, plan.limit, "limit", product)
 	ui.txt(754, 646, 325, "开工前达标即停，0 为不限", 16, MUTE)

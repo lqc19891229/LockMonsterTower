@@ -98,7 +98,7 @@ func inspect_batch(stock, key, tier, bonus, limit, mouths):
 	var cost = Recipes.inputs(key, tier)
 	if product == "贡品" and stock["粮食"] < stop_below["粮食"]:
 		return {"reason": "粮食低于%d" % stop_below["粮食"]}
-	if product in ["熟食", "酒水"] and stock["木材"] < stop_below["木材"]:
+	if product in ["熟食", "酒水", "木板", "石砖", "木桶"] and stock["木材"] < stop_below["木材"]:
 		return {"reason": "木材低于%d" % stop_below["木材"]}
 	var amount = Recipes.amount(key, tier, bonus)
 	if cost:

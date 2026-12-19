@@ -20,6 +20,8 @@ func _initialize():
 
 func test_offerings():
 	var cases = {
+		"精装贡品": [{"熟食": 3, "木桶": 1}, 4],
+		"百年佳酿": [{"酒水": 3, "木桶": 1}, 6],
 		"山果贡品": [{"野果": 4}, 1],
 		"五谷贡品": [{"粮食": 4}, 1],
 		"灵草贡品": [{"灵草": 3}, 2],
@@ -77,9 +79,51 @@ func test_offerings():
 	check(g.simulate().stock["贡品"] == 5 and g.simulate().stock["灵力"] == 3, "specialty crosses target")
 
 
+func test_industry():
+	var g = Fixture.village()
+	var p = g.production
+	g.stock["木材"] = 12
+	g.stock["木板"] = 6
+	g.stock["石砖"] = 2
+	check(g.build(14, "锯木坊") and g.build(15, "石匠坊"), "workshops need only wood")
+	check(g.build(16, "木器坊") and g.build(17, "酿酒坊"), "fill workshop row")
+	check(g.stock["木材"] == 4 and g.stock["木板"] == 0 and g.stock["石砖"] == 0, "building costs")
+	g.stock["石材"] = 3
+	g.stock["野果"] = 3
+	g.stock["熟食"] = 6
+	g.add_unit(4)
+	g.add_unit(5)
+	for i in 6:
+		g.move_unit(i, [14, 15, 16, 19, 17, 18][i])
+	var before = g.stock.duplicate()
+	var chain = g.simulate()
+	check(chain.active == [14, 15, 16, 17, 18, 19], "one turn from timber to spirit")
+	check(chain.outputs[2] == {"木板": 2, "石砖": 2, "木桶": 3, "酒水": 4}, "workshop outputs")
+	check(chain.details[17].key == "陈年果酒" and chain.details[18].key == "百年佳酿", "premium route")
+	check(chain.stock["木桶"] == 1 and chain.stock["酒水"] == 1, "separate barrels for wine and tribute")
+	check(chain.stock["贡品"] == 5 and chain.stock["灵力"] == 3, "altar uses fresh tribute")
+	check(chain.stock["木材"] == 0 and chain.needs.next_penalty == 0, "wood shared with fire")
+	p.stop_below["木材"] = 5
+	var low_wood = g.simulate()
+	check(low_wood.active == [18, 19], "wood gate stops workshops but leaves spirit row active")
+	for i in [14, 15, 16, 17]:
+		check(low_wood.details[i].status == "木材低于5", "workshop reports threshold")
+	p.stop_below["木材"] = 0
+	p.reserve["木板"] = 1
+	var blocked = g.simulate()
+	check(blocked.details[16].status == "保留木板" and blocked.details[17].key == "果酒", "ordinary fallback")
+	p.reserve["木板"] = 0
+	p.reserve["木桶"] = 3
+	check(g.simulate().details[17].key == "果酒", "barrel reserve")
+	p.reserve["木桶"] = 0
+	check(g.move_building(14, 16) and g.simulate().details[14].status == "缺2木板", "order matters")
+	check(g.move_building(16, 14) and g.stock == before, "preview and reordering are free")
+	check(g.end_turn() and g.stock == chain.stock, "commit entire industrial chain once")
+
+
 func test_materials():
 	var g = Fixture.village()
-	check(g.stock.size() == 9 and g.build(3, "采石场"), "new mountain")
+	check(g.stock.size() == 12 and g.build(3, "采石场"), "new mountain")
 	g.move_unit(0, 0)
 	g.move_unit(1, 3)
 	g.stock["熟食"] = 8
@@ -89,7 +133,9 @@ func test_materials():
 	g.move_unit(2, 4)
 	g.stock["熟食"] = 8
 	g.end_turn()
-	check(g.stock["灵草"] == 2 and g.build(20, "祭坛") and g.stock["石材"] == 4, "herbs and altar")
+	g.stock["木板"] = 7
+	g.stock["石砖"] = 6
+	check(g.stock["灵草"] == 2 and g.build(20, "祭坛") and g.stock["石材"] == 6, "herbs and altar")
 	g.move_unit(3, 19)
 	g.move_unit(0, 20)
 	g.move_unit(1, -1)
@@ -135,10 +181,9 @@ func test_village_turn():
 	check(g.stock == result.stock and g.turns == 1, "commit full turn once")
 
 	g = Fixture.village()
-	g.stock["木材"] = 10
-	g.stock["石材"] = 3
+	g.stock["木板"] = 8
+	g.stock["石砖"] = 4
 	g.upgrade(19)
-	g.stock["木材"] = 8
 	g.upgrade(19)
 	g.move_unit(0, 19)
 	for count in [1, 2, 3]:
@@ -161,7 +206,8 @@ func test_village_turn():
 	g.end_turn()
 	check(g.stock["贡品"] == 9 and g.stock["粮食"] == 0, "resume below target")
 	g = Fixture.village()
-	g.stock["木材"] = 6
+	g.stock["木板"] = 4
+	g.stock["石砖"] = 2
 	check(g.build(20, "贡品坊"), "second tribute hall")
 	g.move_unit(0, 18)
 	g.move_unit(1, 20)
@@ -177,7 +223,7 @@ func test_village_turn():
 
 func test_emergency():
 	var g = Fixture.village()
-	g.build(8, "招妖幡")
+	g.build(3, "采石场")
 	g.demolish(0)
 	for i in 4:
 		g.move_unit(i, [1, 2, 18, 19][i])
@@ -329,7 +375,8 @@ func test_swap():
 	p.toggle(17, "烤山果")
 	check(p.plans[13].disabled.is_empty(), "independent state")
 	g.stock["木材"] = 10
-	g.stock["石材"] = 1
+	g.stock["木板"] = 3
+	g.stock["石砖"] = 1
 	g.upgrade(2)
 	g.move_unit(1, 2)
 	p.plans[2].paused = true
@@ -483,6 +530,9 @@ func test_panel():
 	ui.click(ui.tile(18).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("生产配方")).get_center())
 	await redraw(ui)
+	press(ui, ["pin", "精装贡品"])
+	await redraw(ui)
+	check(p.plans[18].fixed == "精装贡品", "premium recipe clickable")
 	press(ui, ["pin", "五谷贡品"])
 	await redraw(ui)
 	check(p.plans[18].fixed == "五谷贡品", "last tribute recipe clickable")
@@ -490,6 +540,11 @@ func test_panel():
 	ui.click(ui.INVENTORY.get_center())
 	await redraw(ui)
 	press(ui, ["reserve", "木材", 1])
+	await redraw(ui)
+	press(ui, ["target", "木桶", 5])
+	await redraw(ui)
+	press(ui, ["target", "灵力", 5])
+	check(p.targets["木桶"] == 5 and p.targets["灵力"] == 5, "industrial and last inventory controls")
 	await redraw(ui)
 	press(ui, ["target", "野果", 5])
 	await redraw(ui)
@@ -506,7 +561,9 @@ func test_panel():
 	ui.click(ui.choice_rect(0).get_center())
 	ui.click(ui.CONFIRM.get_center())
 	check(g.stock["木材"] == 0 and g.buildings[14] == "厨房", "manual spend confirmed")
-	g.stock["木材"] = 3
+	g.stock["木板"] = 3
+	g.stock["石砖"] = 2
+	p.reserve["木板"] = 1
 	ui.click(ui.tile(14).get_center())
 	await redraw(ui)
 	ui.click(ui.choice_rect(ui.choices.find("改建")).get_center())
@@ -561,6 +618,7 @@ func run():
 	test_village_turn()
 	test_emergency()
 	test_offerings()
+	test_industry()
 	test_materials()
 	test_fallback()
 	test_targets()

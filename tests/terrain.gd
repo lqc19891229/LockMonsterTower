@@ -56,7 +56,7 @@ func test_maps():
 				played_without[b] += 1
 		if "采药棚" not in available and not extra_herbs:
 			played_without["灵草"] += 1
-		# 实际建造采石场并升级厨房和食物建筑，先准备余粮再解封。
+		# 从零开采、锯板、制砖，升级厨房与食物建筑后再解封。
 		var farm = g.buildings.find(food)
 		var mine = g.terrain.find("岩石群")
 		check(g.build(mine, "采石场"), "build quarry")
@@ -64,22 +64,52 @@ func test_maps():
 		g.move_unit(1, farm)
 		g.move_unit(2, g.buildings.find("厨房"))
 		g.move_unit(3, mine)
+		g.production.reserve["木材"] = 2
+		var brewed = false
+		var offered = false
 		for t in 100:
+			if not g.buildings[14] and g.stock["木材"] >= 4:
+				check(g.build(14, "锯木坊"), "build sawmill")
+			if not g.buildings[15] and g.stock["木材"] >= 4:
+				check(g.build(15, "石匠坊"), "build mason")
 			var next = 13 if g.tiers[13] < 2 else farm
 			if g.tiers[next] < 2:
-				if g.stock["木材"] >= Village.UPGRADE_COST[g.tiers[next]]["木材"]:
+				var cost = Village.UPGRADE_COST[g.tiers[next]]
+				if g.can_afford(cost):
 					check(g.upgrade(next), "upgrade kitchen or farm")
+				elif g.stock["石砖"] < cost["石砖"]:
+					g.move_unit(3, 15 if g.buildings[15] and g.stock["石材"] >= 3 else mine)
+				else:
+					g.move_unit(3, 14)
+			elif not brewed:
+				# 额外做一批陈年酒。全程不向库存注入材料。
+				if not g.buildings[16] and g.stock["木板"] >= 3:
+					check(g.build(16, "木器坊"), "build cooper")
+				if not g.buildings[17] and g.can_afford(g.build_cost("酿酒坊")):
+					check(g.build(17, "酿酒坊"), "build brewery")
+				if not g.buildings[16] or (not g.buildings[17] and g.stock["木板"] < 3):
+					g.move_unit(3, 14)
+				elif not g.buildings[17]:
+					g.move_unit(3, 15 if g.stock["石材"] >= 3 else mine)
+				elif not g.stock["木桶"]:
+					g.move_unit(3, 16 if g.stock["木板"] >= 2 else 14)
+				else:
+					g.move_unit(3, 17)
 			else:
 				g.move_unit(3, 19 if g.stock["贡品"] or g.kinds.size() > 4 else 18)
 				if g.kinds.size() > 4:
 					g.move_unit(4, 18)
 			var preview = g.simulate()
+			if 17 in preview.active:
+				brewed = preview.details[17].key in ["陈年米酒", "陈年果酒"]
+			if 18 in preview.active and preview.details[18].key == "百年佳酿":
+				offered = true
 			check(g.end_turn() and g.stock == preview.stock, "turn %d seed %d" % [t, n])
 			if g.stock["灵力"] >= Village.COSTS[g.level]:
 				g.unseal()
 			if g.won():
 				break
-		check(g.won(), "win seed %d" % n)
+		check(brewed and offered and g.won(), "industrial win seed %d" % n)
 		rounds[food].append(g.turns)
 	for start in rounds:
 		print(start, " turns: ", rounds[start].min(), "–", rounds[start].max())
@@ -128,8 +158,8 @@ func test_rules():
 func test_moves():
 	var g = Fixture.village()
 	g.terrain[5] = "百年古树"
-	g.stock["木材"] = 5
-	g.stock["石材"] = 1
+	g.stock["木板"] = 3
+	g.stock["石砖"] = 1
 	g.move_unit(0, 0)
 	g.production.pin(0, "伐木")
 	check(g.upgrade(0), "upgrade")
@@ -137,7 +167,7 @@ func test_moves():
 	check(g.move_building(0, 5), "move to ancient tree")
 	check(g.slots[5] == 0 and g.production.plans[5].fixed == "伐木", "worker and policy follow")
 	check(g.simulate().outputs[0]["木材"] == 7 and g.simulate().stock["灵草"] == 1, "stack bonuses")
-	check(g.demolition_preview(5).refund == {"木材": 2}, "investment follows")
+	check(g.demolition_preview(5).refund == {"木板": 1}, "investment follows")
 	g.stock["灵草"] = 10
 	check(g.simulate().outputs[0]["木材"] == 7 and g.simulate().stock["灵草"] == 11, "extra has no cap")
 	g.stock["灵草"] = 1

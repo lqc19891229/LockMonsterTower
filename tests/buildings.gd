@@ -7,6 +7,9 @@ const Management = preload("res://ui/management.gd")
 const YIELDS = {
 	"伐木": [3, 4, 5], "采果": [3, 4, 5], "采石": [2, 3, 4], "采药": [2, 3, 4],
 	"种粮": [3, 5, 6], "炊饭": [6, 7, 7], "烤山果": [5, 6, 6], "灵草饭": [7, 8, 9],
+	"锯板": [2, 3, 4], "制砖": [2, 3, 4], "制桶": [3, 4, 5],
+	"陈年米酒": [4, 5, 6], "陈年果酒": [4, 5, 6],
+	"精装贡品": [4, 5, 6], "百年佳酿": [6, 7, 8],
 	"米酒": [2, 3, 3], "果酒": [2, 3, 3], "灵草酒": [3, 4, 5],
 	"山果贡品": [1, 2, 3], "五谷贡品": [1, 2, 3], "灵草贡品": [2, 3, 4],
 	"美食贡品": [2, 3, 4], "美酒贡品": [3, 4, 5], "酒肉贡品": [4, 5, 6], "丰盛贡品": [6, 7, 8],
@@ -30,6 +33,8 @@ func check(ok, label):
 func supply(g):
 	g.stock["木材"] = 10
 	g.stock["石材"] = 5
+	g.stock["木板"] = 12
+	g.stock["石砖"] = 8
 
 
 func test_production():
@@ -99,24 +104,27 @@ func test_safeguards():
 	g.move_unit(3, 19)
 	g.production.pin(19, "单份供奉")
 	g.production.plans[19].paused = true
-	check(g.demolition_preview(19).refund == {"木材": 2}, "only actual spend")
+	check(g.demolition_preview(19).refund == {"木板": 1}, "only actual spend")
 	g.stock["木材"] = 9
 	check(not g.demolition_preview(19).error and g.stock["木材"] == 9, "refund preview is pure")
 	check(g.slots[19] == 3 and g.production.plans[19].paused, "preview preserves occupant and plan")
 	check(g.build(20, "祭坛"), "second altar")
 	check(g.move_building(19, 20), "swap altars")
-	check(g.demolition_preview(19).refund == {"木材": 1, "石材": 1}, "swap investments")
+	check(g.demolition_preview(19).refund == {"木板": 2, "石砖": 2}, "swap investments")
 	check(g.production.plans[20].paused and g.tiers[20] == 1, "swap settings")
 	check(g.demolish(20) and g.hand.count(3) == 1, "worker returned")
-	check(not g.demolish(20) and g.stock["木材"] == 8, "no double refund")
+	check(not g.demolish(20) and g.stock["木板"] == 6, "no double refund")
+	check(not g.build(20, "祭坛") and g.stock["木板"] == 6, "missing brick preserves planks")
+	g.stock["石砖"] += 1
 	check(g.build(20, "祭坛") and not g.production.plans[20].paused, "fresh plan on reuse")
 
 	g = Fixture.village()
+	supply(g)
 	check(g.build(9, "招妖幡"), "banner setup")
-	g.stock["木材"] = 1000
+	g.stock["木板"] = 1000
 	g.stock["野果"] = 111
-	check(g.build(9, "住房") and g.stock["木材"] == 997, "convert with large inventory")
-	check(g.demolish(9) and g.stock["木材"] == 998 and g.stock["野果"] == 111, "refund above old limits")
+	check(g.build(9, "住房") and g.stock["木板"] == 998, "convert with large inventory")
+	check(g.demolish(9) and g.stock["木板"] == 999 and g.stock["野果"] == 111, "refund above old limits")
 	g.build(9, "住房")
 	g.move_unit(1, 9)
 	g.stock["灵力"] = 100
@@ -197,7 +205,12 @@ func test_board(ui, row, b):
 	ui.click(ui.tile(dest).get_center())
 	check(g.slots[dest] == 0 and g.tiers[dest] == 2 and not g.buildings[i], b + " move")
 	check(g.production.plans[dest] == saved, b + " move strategy")
-	var refund = {"木材": 8, "石材": 2 if b == "祭坛" else 1}
+	var refund = {"木板": 4, "石砖": 2}
+	for key in g.build_cost(b):
+		refund[key] = refund.get(key, 0) + int(g.build_cost(b)[key] / 2)
+	var after = g.stock.duplicate()
+	for key in refund:
+		after[key] += refund[key]
 	check(g.demolition_preview(dest).refund == refund, b + " cumulative refund")
 	open(ui, dest)
 	choose(ui, "拆除")
@@ -205,7 +218,7 @@ func test_board(ui, row, b):
 	check(g.buildings[dest] == b and g.slots[dest] == 0, b + " cancel demolition")
 	choose(ui, "拆除")
 	ui.click(ui.CONFIRM.get_center())
-	check(g.stock["木材"] == 10 and g.stock["石材"] == 3 + refund["石材"], b + " refund")
+	check(g.stock == after, b + " refund")
 	check(g.hand.count(0) == 1 and g.slots[dest] == -1, b + " worker back")
 	check(not g.buildings[dest] and not g.production.plans[dest] and not g.tiers[dest], b + " clear")
 	supply(g)
@@ -241,7 +254,7 @@ func run():
 	ui.game = Fixture.village()
 	var g = ui.game
 	supply(g)
-	g.production.reserve["石材"] = 5
+	g.production.reserve["石砖"] = 8
 	open(ui, 0)
 	choose(ui, "升级")
 	check(ui.dialog == "spend", "upgrade reserve warning")
@@ -250,6 +263,6 @@ func run():
 	open(ui, 0)
 	choose(ui, "升级")
 	ui.click(ui.CONFIRM.get_center())
-	check(g.tiers[0] == 1 and g.stock["石材"] == 4, "confirmed upgrade")
+	check(g.tiers[0] == 1 and g.stock["石砖"] == 7, "confirmed upgrade")
 	print("Building checks: %d, failures: %d" % [checks, failures])
 	quit(failures)
