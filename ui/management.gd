@@ -37,7 +37,7 @@ func effect(g, b, key, tier, bonus):
 		var required = Recipes.BOOK[key].get("tier", 0)
 		if tier < required:
 			return "%d 级解锁" % (required + 1)
-		return Recipes.label(key, tier, bonus + g.season_bonus(b))
+		return Recipes.label(key, tier, bonus + g.output_bonus(b))
 	var value = g.describe(b, tier, bonus)
 	if b == "招妖幡" and tier == 2:
 		value += "  ·  保底一位进阶"
@@ -101,8 +101,9 @@ func draw(ui):
 		ui.mid(865, y, 42, "→", 21, ui.GOLD)
 		ui.txt(927, y, 376, effect(g, b, key, right, total) + extra, 18, JADE)
 	var note = hint(g, i)
-	if b in g.Seasons.OUTPUT:
-		note = "%s产量 %+d（已计入）  ·  " % [g.calendar().name, g.season_bonus(b)] + note
+	var modifiers = g.modifier_label(b, g.calendar())
+	if modifiers:
+		note = modifiers + "  ·  " + note
 	ui.txt(280, footer + 29, 800, note, 17, ui.MUTE)
 	if full:
 		ui.txt(280, footer + 69, 750, "已达三级", 21, ui.GOLD)

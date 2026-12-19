@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Weather = preload("res://data/weather.gd")
 const NAMES = ["春", "夏", "秋", "冬"]
 const WINTER = 3
 const MONTHS = 3
@@ -22,18 +23,30 @@ static func bonus(building, season):
 
 
 # 以已结算月数作为唯一时钟。第一回合的 elapsed 为 0。
-static func calendar(elapsed: int):
+static func calendar(elapsed: int, map_seed):
 	var month = elapsed % YEAR + 1
 	var season = (month - 1) / MONTHS
 	var year = elapsed / YEAR + 1
 	var until_winter = WINTER * MONTHS + 1 - month
 	var winter_months = mini(MONTHS, YEAR + 1 - month)
+	var index = elapsed / MONTHS
+	var following = (season + 1) % NAMES.size()
+	var weather = Weather.forecast(map_seed, index, season, FUEL[season])
+	var forecast = Weather.forecast(map_seed, index + 1, following, FUEL[following])
+	# 春夏只显示常规估算，秋季起按已知的冬季天气计算。
+	var winter_rate = FUEL[WINTER]
+	if season == WINTER:
+		winter_rate = weather.fuel
+	elif following == WINTER:
+		winter_rate = forecast.fuel
 	return {
 		"year": year, "month": month, "season": season,
 		"date": "第 %d 年 · %d 月" % [year, month],
 		"name": NAMES[season] + "季",
-		"fuel": FUEL[season],
+		"weather": weather, "forecast": forecast,
+		"remaining": MONTHS - elapsed % MONTHS,
+		"fuel": weather.fuel, "winter_known": until_winter <= MONTHS,
 		"until_winter": maxi(0, until_winter),
 		"winter_months": winter_months,
-		"winter_fuel": winter_months * FUEL[WINTER]
+		"winter_fuel": winter_months * winter_rate
 	}

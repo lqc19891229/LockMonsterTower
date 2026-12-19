@@ -323,35 +323,42 @@ func hovered(r):
 	return not dialog and r.has_point(pointer)
 
 
+func weather_color(report):
+	if report.adverse:
+		return "ffad87"
+	return MUTE if report.name == "普通天气" else "90e0bc"
+
+
 func draw_calendar(cal):
 	var y = CALENDAR.get_center().y
 	var tone = SEASON_TONES[cal.season]
 	box(CALENDAR, "345653" if hovered(CALENDAR) else "18383b", 10, tone)
-	txt(49, y, 178, cal.date, 20, PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
+	txt(47, y, 152, cal.date, 20, PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
 	for season in 4:
-		var x = 230 + season * 112
+		var x = 206 + season * 89
 		var active = season == cal.season
 		var color = SEASON_TONES[season] if active else MUTE
 		mid(x, y, 28, Village.Seasons.NAMES[season], 20, color, active)
 		for j in 3:
 			var month = 1 + season * 3 + j
-			var cx = x + 40 + 20 * j
+			var cx = x + 35 + 17 * j
 			if month == cal.month:
 				dot(cx, y, 8, tone)
 				dot(cx, y, 4, INK)
 			else:
 				dot(cx, y, 5, SEASON_TONES[season] if month < cal.month else "476366")
-	line(681, y - 11, 681, y + 11, "56736d")
-	var effects = []
-	for building in Village.Seasons.OUTPUT:
-		var change = Village.Seasons.bonus(building, cal.season)
-		if change:
-			effects.append("%s%+d" % [building, change])
-	mid(691, y, 531, "   ".join(effects), 17, tone)
-	line(1232, y - 11, 1232, y + 11, "56736d")
+	for j in 2:
+		var report = cal.weather if j == 0 else cal.forecast
+		var x = 562 + j * 343
+		var color = weather_color(report)
+		line(x, y - 11, x, y + 11, "56736d")
+		mid(x + 6, y, 57, "当前" if j == 0 else "下季", 17, MUTE)
+		mid(x + 64, y, 90, report.name, 19, color, true)
+		mid(x + 157, y, 177, report.effect, 17, PAPER)
+	line(1248, y - 11, 1248, y + 11, "56736d")
 	var countdown = "距入冬 %d 个月" % cal.until_winter
 	if not cal.until_winter:
-		countdown = "篝火每月 %d 木" % cal.fuel
+		countdown = "余下冬季需 %d 木" % cal.winter_fuel
 	elif cal.until_winter == 1:
 		countdown = "下月入冬 · 备 %d 木" % cal.winter_fuel
 	mid(1244, y, 176, countdown, 17, GOLD if cal.until_winter == 1 else PAPER)
@@ -414,7 +421,7 @@ func _draw():
 		draw_rect(Rect2(0, 0, 1600, 900), Color("091c22cc"))
 		box(Rect2(542, 325, 516, 250), "214244", 20, GOLD)
 		mid(555, 380, 490, "重新生成地图？", 32, GOLD, true)
-		mid(555, 430, 490, "后山会重新随机生成，当前村庄与进度将清空。", 20)
+		mid(555, 430, 490, "后山和天气将重新生成，当前村庄与进度将清空。", 20)
 		box(CANCEL, "34585b" if CANCEL.has_point(pointer) else INK)
 		box(CONFIRM, PAPER if CONFIRM.has_point(pointer) else GOLD)
 		mid(636, 505, 154, "继续游戏")
@@ -699,7 +706,7 @@ func draw_hand():
 		mid(x + 9, 851, 163, game.specialty(id), 17, tone)
 	if game.hand.size() > 0 and game.hand.size() <= 5:
 		txt(1198, 796, 343, "原料 → 贡品坊 → 祭坛 → 灵力", 18, PAPER)
-		txt(1198, 837, 343, "点「四季历」查看产量与过冬用量。", 17, MUTE)
+		txt(1198, 837, 343, "点「四季历」查看天气与过冬用量。", 17, MUTE)
 
 
 func draw_dialog():

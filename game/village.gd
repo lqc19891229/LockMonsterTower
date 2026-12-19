@@ -119,11 +119,24 @@ func options_at(i):
 
 func calendar():
 	# 胜利界面停在最后一次结算的月份。
-	return Seasons.calendar(maxi(0, turns - int(won())))
+	return Seasons.calendar(maxi(0, turns - int(won())), map_seed)
 
 
-func season_bonus(b):
-	return Seasons.bonus(b, calendar().season)
+func output_bonus(b, cal = null):
+	if cal == null:
+		cal = calendar()
+	return Seasons.bonus(b, cal.season) + cal.weather.output.get(b, 0)
+
+
+func modifier_label(b, cal):
+	var parts = []
+	var seasonal = Seasons.bonus(b, cal.season)
+	var weather = cal.weather.output.get(b, 0)
+	if seasonal:
+		parts.append("%s %+d" % [cal.name, seasonal])
+	if weather:
+		parts.append("%s %+d" % [cal.weather.name, weather])
+	return "、".join(parts) + " 已计入" if parts else ""
 
 
 func site_bonus(i):
@@ -200,7 +213,7 @@ func describe(b, tier = 0, bonus = 0):
 			return "人口上限 +%d" % (BEDS[tier] + bonus)
 		"招妖幡":
 			return "%d 食物 · %d 选 1" % [FOOD, PICKS[tier] + bonus]
-	return Recipes.label(Recipes.available(b, tier)[0], tier, bonus + season_bonus(b))
+	return Recipes.label(Recipes.available(b, tier)[0], tier, bonus + output_bonus(b))
 
 
 func move_error(source, target):

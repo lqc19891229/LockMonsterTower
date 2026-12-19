@@ -316,6 +316,8 @@ func test_targets():
 	var meals = 18
 	for turn in 35:
 		meals += 3 if g.turns % 12 in [6, 7, 8] else 2
+		if g.calendar().weather.name == "秋高气爽":
+			meals += 1
 		check(g.end_turn() and g.stock["熟食"] == meals, "continuous cooking including autumn")
 
 	g.stock["熟食"] = 18

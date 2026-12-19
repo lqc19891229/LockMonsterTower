@@ -11,7 +11,7 @@ var edible = {"熟食": true, "野果": true, "粮食": true}
 var protect_meals = true
 # 开工前检查库存，独立于配方扣款后的最低保留量。
 var stop_below = {"粮食": 0, "木材": 0}
-# 上回合短缺只影响这回合的工坊与灵境。后山只受季节影响。
+# 上回合短缺只影响这回合的工坊与灵境。后山不受短缺影响。
 var penalty = 0
 
 
@@ -217,7 +217,7 @@ func simulate(game):
 
 	for i in producers + altars:
 		var bonus = game.worker_bonus(i) + game.site_bonus(i)
-		bonus += game.Seasons.bonus(game.buildings[i], calendar.season)
+		bonus += game.output_bonus(game.buildings[i], calendar)
 		var step = plan_step(stock, i, game.tiers[i], bonus, game.slots[i] >= 0, game.kinds.size())
 		step.extra = ""
 		details[i] = step
