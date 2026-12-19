@@ -70,7 +70,8 @@ static func inputs(key, tier = 0):
 
 static func amount(key, tier = 0, bonus = 0):
 	var recipe = BOOK[key]
-	return (recipe.levels[tier] if recipe.has("levels") else recipe.amount) + bonus
+	var base = recipe.levels[tier] if recipe.has("levels") else recipe.amount
+	return maxi(1, base + bonus)
 
 
 static func label(key, tier = 0, bonus = 0):

@@ -7,12 +7,11 @@ var targets = {}
 var plans = []
 
 const FOODS = ["熟食", "野果", "粮食"]
-const COLD_INTERVAL = 5
 var edible = {"熟食": true, "野果": true, "粮食": true}
 var protect_meals = true
 # 开工前检查库存，独立于配方扣款后的最低保留量。
 var stop_below = {"粮食": 0, "木材": 0}
-# 上回合短缺只影响这回合的工坊与灵境。后山保持原产量以便恢复。
+# 上回合短缺只影响这回合的工坊与灵境。后山只受季节影响。
 var penalty = 0
 
 
@@ -164,12 +163,10 @@ func emergency_resource(game):
 
 
 # 生产结束后才从临时库存扣口粮和燃料。无有效生产时只显示需求。
-func upkeep(game, stock, possible):
-	var cold_in = COLD_INTERVAL - 1 - game.turns % COLD_INTERVAL
-	var due = 2 if cold_in == 0 else 1
+func upkeep(game, stock, possible, due):
 	var mouths = game.kinds.size()
 	var result = {
-		"need": mouths, "fed": 0, "used": {}, "cold_in": cold_in,
+		"need": mouths, "fed": 0, "used": {},
 		"fuel": 0, "due": due, "next_penalty": penalty
 	}
 	if not possible:
@@ -192,6 +189,7 @@ func upkeep(game, stock, possible):
 
 # 一次全村试算。按资源流向结算，同阶段按格号排序。
 func simulate(game):
+	var calendar = game.calendar()
 	var stock = game.stock.duplicate()
 	var fired = []
 	var details = {}
@@ -219,6 +217,7 @@ func simulate(game):
 
 	for i in producers + altars:
 		var bonus = game.worker_bonus(i) + game.site_bonus(i)
+		bonus += game.Seasons.bonus(game.buildings[i], calendar.season)
 		var step = plan_step(stock, i, game.tiers[i], bonus, game.slots[i] >= 0, game.kinds.size())
 		step.extra = ""
 		details[i] = step
@@ -236,7 +235,7 @@ func simulate(game):
 			output[extra] = output.get(extra, 0) + 1
 			step.extra = extra
 	var possible = gathered or not fired.is_empty()
-	var needs = upkeep(game, stock, possible)
+	var needs = upkeep(game, stock, possible, calendar.fuel)
 	var delta = {}
 	var terms = []
 	for key in stock:
@@ -245,6 +244,7 @@ func simulate(game):
 		if change:
 			terms.append("%s %+d" % [key, change])
 	return {
+		"calendar": calendar,
 		"stock": stock,
 		"active": fired,
 		"label": "  ".join(terms) if terms else "库存不变",

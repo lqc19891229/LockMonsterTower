@@ -179,12 +179,12 @@ func run():
 	check(ui.dialog == "recruit", "open candidates")
 	var offered = ui.choices
 	ui.click(ui.BACK.get_center())
-	check(ui.game.stock["粮食"] == 8 and not ui.dialog, "free cancel")
+	check(ui.game.stock["粮食"] == 10 and not ui.dialog, "free cancel")
 	ui.click(ui.tile(9).get_center())
 	ui.click(ui.choice_rect(0).get_center())
 	check(ui.choices == offered, "retained candidates")
 	ui.click(ui.choice_rect(0).get_center())
-	check(ui.game.stock["粮食"] == 3 and ui.game.kinds.size() == 5, "recruit from board")
+	check(ui.game.stock["粮食"] == 5 and ui.game.kinds.size() == 5, "recruit from board")
 	ui.game.stock["野果"] = 5
 	ui.game.stock["酒水"] = 2
 	ui.game.production.reserve["酒水"] = 1
@@ -207,7 +207,7 @@ func run():
 			ui.game.kinds[-1] == advanced[0]
 			and ui.game.stock["酒水"] == 0
 			and ui.game.stock["野果"] == 0
-			and ui.game.stock["粮食"] == 3
+			and ui.game.stock["粮食"] == 5
 		),
 		"wine with fruit first"
 	)
@@ -243,13 +243,16 @@ func run():
 		ui.click(ui.card(ui.game.hand.find(i)).get_center())
 		ui.click(ui.tile([0, 2, 13, 18][i]).get_center())
 	check(ui.game.hand.is_empty(), "click to assign")
+	var total_spirit = 0
 	for i in 90:
 		if ui.game.kinds.size() == 4:
 			ui.game.move_unit(3, 19 if ui.game.stock["贡品"] else 18)
 		else:
 			ui.game.move_unit(3, 19)
 			ui.game.move_unit(4, 18)
-		var expected = ui.game.simulate().stock
+		var preview = ui.game.simulate()
+		total_spirit += preview.delta["灵力"]
+		var expected = preview.stock
 		ui.click(ui.END_TURN.get_center())
 		check(expected == ui.game.stock and ui.game.turns == i + 1, "preview")
 		if not ui.game.won() and ui.game.stock["灵力"] >= Village.COSTS[ui.game.level]:
@@ -262,7 +265,7 @@ func run():
 		ui.game.won() and ui.game.hand.size() == 1 and ui.game.waiting.size() == 2,
 		"win at full capacity"
 	)
-	check(ui.game.stock["灵力"] == 2 and ui.game.turns >= 34, "carry and consume all five costs")
+	check(ui.game.stock["灵力"] == total_spirit - 100 and ui.game.turns >= 34, "carry and consume all five costs")
 	var old = ui.game.turns
 	ui.click(ui.END_TURN.get_center())
 	check(old == ui.game.turns, "win lock")

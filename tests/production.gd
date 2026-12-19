@@ -135,7 +135,7 @@ func test_materials():
 	g.end_turn()
 	g.stock["木板"] = 7
 	g.stock["石砖"] = 6
-	check(g.stock["灵草"] == 2 and g.build(20, "祭坛") and g.stock["石材"] == 6, "herbs and altar")
+	check(g.stock["灵草"] == 4 and g.build(20, "祭坛") and g.stock["石材"] == 6, "herbs and altar")
 	g.move_unit(3, 19)
 	g.move_unit(0, 20)
 	g.move_unit(1, -1)
@@ -153,7 +153,7 @@ func test_materials():
 	g.stock["粮食"] = 5
 	g.stock["野果"] = 4
 	g.end_turn()
-	check(g.stock["酒水"] == 4 and g.stock["粮食"] == 3 and g.stock["灵草"] == 1, "herb wine")
+	check(g.stock["酒水"] == 4 and g.stock["粮食"] == 3 and g.stock["灵草"] == 3, "herb wine")
 	g.production.toggle(14, "灵草酒")
 	g.end_turn()
 	check(g.stock["酒水"] == 7 and g.stock["野果"] == 1, "fruit wine")
@@ -310,11 +310,13 @@ func test_targets():
 	g.stock["熟食"] = 16
 	var before = g.stock.duplicate()
 	var first = g.simulate()
-	check(first.stock["木材"] == 101 and first.stock["粮食"] == 21, "gather above old caps")
+	check(first.stock["木材"] == 101 and first.stock["粮食"] == 22, "gather above old caps")
 	check(first.details[13].amount == 6 and first.delta["熟食"] == 2, "16 plus 6 minus 4")
 	check(g.stock == before and g.end_turn() and g.stock == first.stock, "uncapped forecast")
-	for turn in 30:
-		check(g.end_turn() and g.stock["熟食"] == 20 + 2 * turn, "continuous cooking")
+	var meals = 18
+	for turn in 35:
+		meals += 3 if g.turns % 12 in [6, 7, 8] else 2
+		check(g.end_turn() and g.stock["熟食"] == meals, "continuous cooking including autumn")
 
 	g.stock["熟食"] = 18
 	p.targets["熟食"] = 20
@@ -392,15 +394,15 @@ func test_upkeep():
 	g.stock["熟食"] = 2
 	g.stock["野果"] = 1
 	g.stock["粮食"] = 5
-	g.turns = 3
+	g.turns = 8
 	var before = g.stock.duplicate()
-	check(not g.end_turn() and g.stock == before and g.turns == 3, "idle village consumes nothing")
+	check(not g.end_turn() and g.stock == before and g.turns == 8, "idle village consumes nothing")
 	g.move_unit(0, 0)
 	p.reserve["野果"] = 1
 	p.reserve["木材"] = 7
 	var first = g.simulate()
 	check(first.needs.used == {"熟食": 2, "野果": 1, "粮食": 1}, "meal order, includes hand")
-	check(first.needs.cold_in == 1 and first.needs.fuel == 1, "normal fire, next turn cold")
+	check(first.calendar.until_winter == 1 and first.needs.fuel == 1, "normal fire, next turn cold")
 	check(first.stock["木材"] == 6 and first.stock["野果"] == 0, "upkeep can use reserves")
 	check(g.simulate() == first and g.stock == before and p.penalty == 0, "pure forecast")
 	check(g.end_turn() and g.stock == first.stock, "single settlement")
@@ -410,21 +412,21 @@ func test_upkeep():
 	g.stock["木材"] = 1
 	p.edible["粮食"] = false
 	var cold = g.simulate()
-	check(cold.needs.cold_in == 0 and cold.needs.due == 2 and cold.needs.fuel == 1, "cold shortfall")
+	check(cold.calendar.until_winter == 0 and cold.needs.due == 3 and cold.needs.fuel == 1, "cold shortfall")
 	check(cold.needs.fed == 0 and cold.stock["粮食"] == 4, "forbidden grain untouched")
 	check(cold.stock["灵力"] == 3 and cold.needs.next_penalty == 2, "penalty deferred")
 	check(g.end_turn() and p.penalty == 2 and g.stock["木材"] == 0, "both shortages stack")
 	g.move_unit(0, 0)
 	g.move_unit(1, 2)
 	g.move_unit(2, 13)
+	g.stock["木材"] = 1
 	p.reserve["木材"] = 0
 	var recovery = g.simulate()
-	check(recovery.details[0].amount == 4 and recovery.details[2].amount == 4, "harvest unaffected")
+	check(recovery.details[0].amount == 3 and recovery.details[2].amount == 2, "winter harvest unaffected by shortage")
 	check(recovery.details[13].amount == 4 and recovery.details[19].amount == 1, "processing penalty")
 	check(recovery.needs.fed == 4 and recovery.needs.next_penalty == 0, "recover on fresh meals")
 	check(g.end_turn() and p.penalty == 0 and g.simulate().details[19].amount == 3, "penalty cleared")
-	g.turns = 9
-	check(g.simulate().needs.fuel == 2, "second cold wave")
+	check(g.simulate().needs.due == 3 and g.calendar().month == 12, "winter until December")
 	g = Fixture.village()
 	g.move_unit(0, 0)
 	check(g.end_turn() and g.production.penalty == 1, "hunger only")

@@ -143,7 +143,7 @@ func test_rules():
 			g.move_unit(3, 7)
 			var recipe = g.Recipes.BOOK[g.production.plans[7].order[0]]
 			var result = g.simulate()
-			var amount = recipe.levels[0] + expected[name][1]
+			var amount = recipe.levels[0] + expected[name][1] + {"稻田": 1, "采药棚": 2}.get(b, 0)
 			check(result.outputs[0][recipe.product] == amount, name + " primary")
 			var herb = 1 if name in ["百年古树", "灵桃林"] else 0
 			if recipe.product != "灵草":
@@ -205,7 +205,7 @@ func test_board():
 	var g = ui.game
 	for i in g.BOARD_SIZE:
 		var tile = ui.tile(i)
-		check(tile.position.y > 105 and tile.end.y <= 650, "within board")
+		check(tile.position.y > ui.CALENDAR.end.y and tile.end.y < ui.PAGE_LEFT.position.y, "within board")
 		for j in i:
 			check(not tile.intersects(ui.tile(j)), "no overlapping slots")
 	ui.click(ui.tile(7).get_center())
@@ -213,7 +213,7 @@ func test_board():
 	ui.click(ui.choice_rect(0).get_center())
 	ui.click(ui.card(1).get_center())
 	ui.click(ui.tile(7).get_center())
-	check(g.simulate().outputs[0]["粮食"] == 5, "rabbit and valley")
+	check(g.simulate().outputs[0]["粮食"] == 6, "rabbit and valley in spring")
 	ui.click(ui.tile(7).position + Vector2(120, 78))
 	check(ui.dialog == "manage" and "改建" in ui.choices, "occupied tile footer")
 	ui.click(ui.choice_rect(ui.choices.find("移动建筑")).get_center())

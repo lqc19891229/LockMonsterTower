@@ -72,6 +72,8 @@ func test_production():
 						inputs["粮食" if key in ["炊饭", "米酒"] else "野果"] = 2
 					for resource in g.stock:
 						g.stock[resource] = inputs.get(resource, 0)
+					# 在无季节修正的月份检查配方表的基础值。
+					g.turns = {"稻田": 3, "采药棚": 6}.get(b, 0)
 					var expected = g.stock.duplicate()
 					for resource in inputs:
 						expected[resource] = 0
@@ -83,8 +85,7 @@ func test_production():
 					# 按独立的正常批次验证，补足生活物资，扣除本轮的实际消耗。
 					g.production.penalty = 0
 					g.production.protect_meals = false
-					var fuel = 2 if (g.turns + 1) % 5 == 0 else 1
-					g.stock["木材"] += fuel
+					g.stock["木材"] += 1
 					g.stock["熟食"] += 4 if r.product != "熟食" else 0
 					if r.product == "熟食":
 						expected["熟食"] -= 4

@@ -41,13 +41,51 @@ func draw(ui):
 	ui.box(Rect2(207, 73, 1186, 754), "193b3d", 20, "977e53", 2)
 	if ui.dialog == "inventory":
 		inventory(ui)
+	elif ui.dialog == "calendar":
+		calendar(ui)
 	elif ui.dialog == "upkeep":
 		upkeep(ui)
 	else:
 		workshop(ui)
 	ui.line(248, 731, 1352, 731, "47655e")
-	ui.txt(254, 776, 720, "设置立即生效。Esc 或右键关闭。", 17, MUTE)
+	var hint = "每次结算推进一个月。Esc 或右键关闭。" if ui.dialog == "calendar" else "设置立即生效。Esc 或右键关闭。"
+	ui.txt(254, 776, 720, hint, 17, MUTE)
 	button(ui, Rect2(1138, 752, 205, 47), "完成", ["done"], true)
+
+
+func calendar(ui):
+	var g = ui.game
+	var cal = g.calendar()
+	var seasons = g.Seasons
+	var tint = ui.SEASON_TONES[cal.season]
+	ui.txt(257, 117, 720, "四季历   /   " + cal.date + " · " + cal.name, 30, tint, HORIZONTAL_ALIGNMENT_LEFT, true)
+	button(ui, Rect2(1076, 94, 266, 44), "口粮与篝火  ›", ["upkeep"])
+	ui.txt(257, 161, 1090, "表中为每批主产量的季节变化。地形、专长和季节加成可以叠加，正常开工每批至少产出 1 份。", 18, MUTE)
+	ui.txt(277, 219, 226, "建筑 / 月份", 19, GOLD)
+	var names = seasons.OUTPUT.keys()
+	for j in names.size() + 1:
+		var y = 271 + j * 44
+		ui.box(Rect2(248, y - 20, 1104, 40), DARK, 7)
+		var name = names[j] if j < names.size() else "篝火用木 / 月"
+		ui.txt(276, y, 226, name, 19, CREAM)
+	for s in 4:
+		var x = 501 + s * 211
+		var tone = ui.SEASON_TONES[s]
+		if s == cal.season:
+			ui.box(Rect2(x, 191, 202, 412), "2b514e", 11, tone)
+		ui.mid(x, 219, 202, "%s季   %d–%d 月" % [seasons.NAMES[s], 1 + 3 * s, 3 + 3 * s], 21, tone, true)
+		for j in names.size():
+			var change = seasons.bonus(names[j], s)
+			var shade = JADE if change > 0 else ("ffac85" if change < 0 else MUTE)
+			ui.mid(x, 271 + j * 44, 202, "%+d" % change if change else "—", 20, shade)
+		ui.mid(x, 579, 202, "%d 木材" % seasons.FUEL[s], 19, GOLD)
+	var months = cal.winter_months
+	var fuel = cal.winter_fuel
+	var period = "整个冬季" if cal.until_winter else "从本月到冬末"
+	ui.txt(258, 642, 1080, "%s共 %d 个月，按当前 %d 只小妖计算，需 %d 份口粮和 %d 木材维持篝火。" % [
+		period, months, g.kinds.size(), g.kinds.size() * months, fuel
+	], 21, GOLD)
+	ui.txt(258, 691, 1080, "以上用量未扣除期间的生产。厨房、锯木坊另耗木材。其他建筑、灵草副产物及应急拾取不受季节影响。", 17, MUTE)
 
 
 func inventory(ui):
@@ -92,9 +130,9 @@ func upkeep(ui):
 		ui.txt(x + 24, 287, 307, "预计吃掉 %d 份    ·    剩余 %d 份" % [n.used.get(key, 0), forecast.stock[key]], 18, JADE if on else MUTE)
 	button(ui, Rect2(249, 350, 208, 45), "优先留饭  ·  " + ("开" if prod.protect_meals else "关"), ["protect"], prod.protect_meals)
 	ui.txt(480, 372, 865, "开启时，贡品坊会为全村留足允许食用的口粮，余粮不足时改试其他配方。", 18, CREAM)
-	var weather = "本回合寒潮" if not n.cold_in else "距寒潮 %d 回合" % n.cold_in
+	var cal = forecast.calendar
 	ui.box(Rect2(248, 421, 1104, 122), DARK, 12)
-	ui.txt(269, 453, 280, "第 %d 回合  ·  %s" % [g.turns + 1, weather], 19, GOLD)
+	ui.txt(269, 453, 280, cal.date + "  ·  " + cal.name, 19, GOLD)
 	var food = "口粮需 %d 份" % n.need
 	var fire = "篝火需 %d 木" % n.due
 	if forecast.possible:
@@ -102,7 +140,8 @@ func upkeep(ui):
 		fire = "篝火  %d / %d 木" % [n.fuel, n.due]
 	ui.txt(610, 453, 300, food, 20, warn if forecast.possible and n.fed < n.need else JADE)
 	ui.txt(987, 453, 320, fire, 20, warn if forecast.possible and n.fuel < n.due else JADE)
-	var rule = "平时烧 1 木，每 %d 回合寒潮烧 2 木。口粮与篝火可动用保留量。" % prod.COLD_INTERVAL
+	var rule = "春夏秋每月 1 木，冬季每月 3 木。口粮与篝火可动用保留量。"
+	rule += "  距入冬 %d 个月。" % cal.until_winter if cal.until_winter else "  本月起还需 %d 木过冬。" % cal.winter_fuel
 	if "伐木场" not in g.buildings:
 		rule = "没有伐木场，篝火会留出 3 木供重建。可暂停厨房和锯木坊，召回一只小妖拾木。"
 	ui.txt(269, 506, 1055, rule, 18, MUTE)
@@ -111,7 +150,7 @@ func upkeep(ui):
 	if not forecast.possible:
 		upcoming = "暂无产出，不推进回合、不消耗物资"
 	ui.txt(258, 570, 1080, now + "    →    " + upcoming, 21, warn if n.next_penalty else JADE)
-	ui.txt(258, 607, 1080, "缺口粮、缺燃料各使下回合工坊和灵境每批减产 1，最低产 1。补足后下一回合恢复。后山不减产。", 18, CREAM)
+	ui.txt(258, 607, 1080, "缺口粮、缺燃料各使下回合工坊和灵境每批减产 1，最低产 1。补足后下一回合恢复。后山不受短缺影响。", 18, CREAM)
 	ui.txt(258, 646, 1080, "开工前库存低于下列数值时暂停对应建筑。0 表示不限，无稻田的村庄建议保持粮食不限。", 17, MUTE)
 	ui.txt(258, 693, 245, "贡品坊  ·  粮食低于", 19, GOLD)
 	stepper(ui, 489, 693, prod.stop_below["粮食"], "threshold", "粮食")
@@ -161,8 +200,11 @@ func workshop(ui):
 	var product = Recipes.BOOK[plan.order[0]].product
 	ui.txt(270, 225, 510, "全村库存  ·  %s    %d → %d" % [product, g.stock[product], simulation.stock[product]], 19, JADE)
 	var context = g.site_effect(i) if row == 0 else "后山  →  工坊  →  贡品坊  →  祭坛"
+	var seasonal = g.season_bonus(b)
+	if b in g.Seasons.OUTPUT:
+		context = "%s %+d（已计入）" % [simulation.calendar.name, seasonal] + ("  ·  " + context if row == 0 else "")
 	if row > 0 and prod.penalty:
-		context = "本回合每批 −%d  ·  配方列为正常产量" % prod.penalty
+		context = "%s %+d 已计入  ·  本月另因短缺每批 −%d" % [simulation.calendar.name, seasonal, prod.penalty]
 	ui.txt(800, 225, 520, context, 18, MUTE)
 	ui.txt(255, 276, 1068, "从上往下选第一条可用配方，每次只做一批。点「指定」只做这一条，再点恢复自动。", 18, CREAM)
 	var spacing = 36 if plan.order.size() > 7 else 46
@@ -176,7 +218,7 @@ func workshop(ui):
 		)
 		ui.mid(251, y, 53, str(j + 1), 19, GOLD, true)
 		ui.txt(305, y, 96, key, 19, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
-		var formula = Recipes.label(key, g.tiers[i], bonus + g.site_bonus(i))
+		var formula = Recipes.label(key, g.tiers[i], bonus + g.site_bonus(i) + seasonal)
 		if g.extra_product(i):
 			formula += " + 1灵草"
 		ui.txt(404, y, 288, formula, 17, CREAM)

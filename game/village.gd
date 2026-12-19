@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Seasons = preload("res://data/seasons.gd")
 const Terrain = preload("res://data/terrain.gd")
 const MOUNTAIN_SIZE = 8
 const COLS = 5
@@ -116,6 +117,15 @@ func options_at(i):
 	return site(i).options if i < MOUNTAIN_SIZE else OPTIONS[row_of(i)]
 
 
+func calendar():
+	# 胜利界面停在最后一次结算的月份。
+	return Seasons.calendar(maxi(0, turns - int(won())))
+
+
+func season_bonus(b):
+	return Seasons.bonus(b, calendar().season)
+
+
 func site_bonus(i):
 	return site(i).get("bonus", 0)
 
@@ -190,7 +200,7 @@ func describe(b, tier = 0, bonus = 0):
 			return "人口上限 +%d" % (BEDS[tier] + bonus)
 		"招妖幡":
 			return "%d 食物 · %d 选 1" % [FOOD, PICKS[tier] + bonus]
-	return Recipes.label(Recipes.available(b, tier)[0], tier, bonus)
+	return Recipes.label(Recipes.available(b, tier)[0], tier, bonus + season_bonus(b))
 
 
 func move_error(source, target):
@@ -473,8 +483,8 @@ func end_turn():
 	stock = result.stock
 	active = result.active
 	turns += 1
-	message = "第 %d 回合  ·  口粮 %d/%d  ·  篝火 %d/%d 木  |  %s" % [
-		turns, needs.fed, needs.need, needs.fuel, needs.due, result.label
+	message = "%s  ·  口粮 %d/%d  ·  篝火 %d/%d 木  |  %s" % [
+		result.calendar.date, needs.fed, needs.need, needs.fuel, needs.due, result.label
 	]
 	if production.penalty:
 		message += "  ·  下回合工坊、灵境每批 −%d" % production.penalty

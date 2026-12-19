@@ -1,16 +1,18 @@
 extends "res://ui/art.gd"
 
-const HAND = Rect2(32, 718, 1536, 156)
-const SEAL = Rect2(1232, 487, 310, 55)
-const END_TURN = Rect2(1232, 555, 310, 70)
+const CALENDAR = Rect2(32, 112, 1536, 40)
+const BOARD_TOP = 160
+const HAND = Rect2(32, 748, 1536, 138)
+const SEAL = Rect2(1232, 523, 310, 55)
+const END_TURN = Rect2(1232, 591, 310, 70)
 const STOCK_BAR = Rect2(280, 6, 1095, 94)
 const RESET = Rect2(1418, 65, 119, 32)
 const CONFIRM = Rect2(810, 479, 154, 52)
 const CANCEL = Rect2(636, 479, 154, 52)
 const BACK = Rect2(681, 587, 238, 47)
 const PAY = Rect2(570, 500, 460, 52)
-const PAGE_LEFT = Rect2(1300, 661, 64, 48)
-const PAGE_RIGHT = Rect2(1465, 661, 64, 48)
+const PAGE_LEFT = Rect2(1300, 692, 64, 48)
+const PAGE_RIGHT = Rect2(1465, 692, 64, 48)
 const PAGE_SIZE = 8
 const INVENTORY = Rect2(36, 65, 226, 32)
 var management = preload("res://ui/management.gd").new()
@@ -47,19 +49,19 @@ func _process(delta):
 
 func row_summary(row):
 	if row == 0:
-		return Rect2(32, 120, 182, 204)
-	return Rect2(32, 120 + (row + 1) * 106, 182, 98)
+		return Rect2(32, BOARD_TOP, 182, 204)
+	return Rect2(32, BOARD_TOP + (row + 1) * 106, 182, 98)
 
 
 func tile(i):
 	var row = Village.row_of(i)
 	if row == 0:
-		return Rect2(226 + (i % 4) * 244, 120 + (i / 4) * 106, 234, 98)
+		return Rect2(226 + (i % 4) * 244, BOARD_TOP + (i / 4) * 106, 234, 98)
 	return Rect2(226 + (i - Village.row_start(row)) * 195, row_summary(row).position.y, 185, 98)
 
 
 func card(i):
-	return Rect2(44 + (i % PAGE_SIZE) * 190, 732, 181, 128)
+	return Rect2(44 + (i % PAGE_SIZE) * 190, 757, 181, 120)
 
 
 func visible_cards():
@@ -229,7 +231,7 @@ func click(p):
 		elif CANCEL.has_point(p):
 			dismiss()
 		return
-	if dialog in ["production", "inventory", "upkeep"]:
+	if dialog in ["production", "inventory", "upkeep", "calendar"]:
 		panel.click(self, p)
 		return
 	if dialog == "demolish":
@@ -272,6 +274,9 @@ func click(p):
 		dialog = "reset"
 		return
 	if game.won():
+		return
+	if CALENDAR.has_point(p):
+		show_panel("calendar")
 		return
 	if row_summary(1).has_point(p):
 		show_panel("upkeep")
@@ -318,14 +323,51 @@ func hovered(r):
 	return not dialog and r.has_point(pointer)
 
 
+func draw_calendar(cal):
+	var y = CALENDAR.get_center().y
+	var tone = SEASON_TONES[cal.season]
+	box(CALENDAR, "345653" if hovered(CALENDAR) else "18383b", 10, tone)
+	txt(49, y, 178, cal.date, 20, PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
+	for season in 4:
+		var x = 230 + season * 112
+		var active = season == cal.season
+		var color = SEASON_TONES[season] if active else MUTE
+		mid(x, y, 28, Village.Seasons.NAMES[season], 20, color, active)
+		for j in 3:
+			var month = 1 + season * 3 + j
+			var cx = x + 40 + 20 * j
+			if month == cal.month:
+				dot(cx, y, 8, tone)
+				dot(cx, y, 4, INK)
+			else:
+				dot(cx, y, 5, SEASON_TONES[season] if month < cal.month else "476366")
+	line(681, y - 11, 681, y + 11, "56736d")
+	var effects = []
+	for building in Village.Seasons.OUTPUT:
+		var change = Village.Seasons.bonus(building, cal.season)
+		if change:
+			effects.append("%s%+d" % [building, change])
+	mid(691, y, 531, "   ".join(effects), 17, tone)
+	line(1232, y - 11, 1232, y + 11, "56736d")
+	var countdown = "距入冬 %d 个月" % cal.until_winter
+	if not cal.until_winter:
+		countdown = "篝火每月 %d 木" % cal.fuel
+	elif cal.until_winter == 1:
+		countdown = "下月入冬 · 备 %d 木" % cal.winter_fuel
+	mid(1244, y, 176, countdown, 17, GOLD if cal.until_winter == 1 else PAPER)
+	mid(1422, y, 134, "四季历  ›", 18, tone, true)
+
+
 func _draw():
-	draw_rect(Rect2(0, 0, 1600, 900), Color("10272c"))
+	var preview = game.simulate()
+	season_index = preview.calendar.season
+	draw_rect(Rect2(0, 0, 1600, 900), Color(SEASON_BG[season_index]))
 	box(Rect2(0, 0, 1600, 106), "18373a", 0)
 	line(0, 105, 1600, 105, "44615a")
 	txt(35, 35, 275, "大王，等我！", 37, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
 	box(INVENTORY, "43655a" if hovered(INVENTORY) else "244b49", 7, "537a6a")
 	mid(36, 81, 226, "全村库存  ·  口粮与篝火  ›", 16, PAPER)
-	var preview = game.simulate()
+	draw_calendar(preview.calendar)
 	for k in Village.RESOURCES.size():
 		var key = Village.RESOURCES[k]
 		var x = 280 + (k % 6) * 183
@@ -351,7 +393,7 @@ func _draw():
 	draw_hand()
 	if dragging:
 		portrait(pointer.x, pointer.y, game.kinds[pressed], 34)
-	if dialog in ["production", "inventory", "upkeep"]:
+	if dialog in ["production", "inventory", "upkeep", "calendar"]:
 		panel.draw(self)
 	elif dialog == "manage":
 		management.draw(self)
@@ -440,11 +482,8 @@ func draw_row(row, preview):
 	box(Rect2(32, y + 14, 4, r.size.y - 28), tone, 2)
 	if row == 1:
 		var needs = preview.needs
-		var weather = "寒潮" if not needs.cold_in else "晴天"
-		if needs.cold_in == 1:
-			weather = "下回合寒潮"
 		box(r.grow(-2), "365855" if hovered(r) else "234444", 11, tone)
-		mid(40, y + 20, 166, "村落 · " + weather + "  ›", 19, tone, true)
+		mid(40, y + 20, 166, "村落 · 口粮  ›", 19, tone, true)
 		var food = "口粮需 %d 份" % needs.need
 		var fire = "篝火需 %d 木" % needs.due
 		if preview.possible:
@@ -559,25 +598,25 @@ func draw_row(row, preview):
 func draw_seals(preview):
 	var x = 1210
 	var level = game.level
-	box(Rect2(x, 135, 354, 508), "1e4142", 16, "816f4d")
-	tower(x, 135, level)
-	mid(x, 381, 354, "锁妖塔   ·   %d / 5" % level, 24, GOLD, true)
+	box(Rect2(x, 171, 354, 508), "1e4142", 16, "816f4d")
+	tower(x, 171, level)
+	mid(x, 417, 354, "锁妖塔   ·   %d / 5" % level, 24, GOLD, true)
 	for j in 5:
 		var dx = x + 28 + j * 62
 		var on = level == j
-		box(Rect2(dx, 401, 51, 32), GOLD if level > j else INK, 8, GOLD if on else "47635c")
-		mid(dx, 417, 51, Village.SEALS[j], 17, INK if level > j else PAPER if on else MUTE)
+		box(Rect2(dx, 437, 51, 32), GOLD if level > j else INK, 8, GOLD if on else "47635c")
+		mid(dx, 453, 51, Village.SEALS[j], 17, INK if level > j else PAPER if on else MUTE)
 	if game.won():
-		mid(x, 459, 354, "大王重获自由！", 26, GOLD, true)
+		mid(x, 495, 354, "大王重获自由！", 26, GOLD, true)
 		box(SEAL, GOLD)
 		mid(x, SEAL.get_center().y, 354, "再建一座村庄", 23, INK, true)
 		return
 	var cost = Village.COSTS[level]
 	var got = game.stock["灵力"]
-	mid(x, 452, 354, "灵力   %d / %d" % [got, cost], 20)
-	box(Rect2(x + 24, 469, 306, 8), INK, 4)
+	mid(x, 488, 354, "灵力   %d / %d" % [got, cost], 20)
+	box(Rect2(x + 24, 505, 306, 8), INK, 4)
 	if got > 0:
-		box(Rect2(x + 24, 469, 306 * minf(float(got) / cost, 1), 8), "7cdbcb", 4)
+		box(Rect2(x + 24, 505, 306 * minf(float(got) / cost, 1), 8), "7cdbcb", 4)
 	var ready = got >= cost
 	box(SEAL, "69ceae" if ready else "315557", 10, PAPER if hovered(SEAL) else "52716b")
 	var label = "解开「%s」" % Village.SEALS[level]
@@ -586,7 +625,7 @@ func draw_seals(preview):
 	mid(x, SEAL.get_center().y, 354, label, 20, INK if ready else MUTE, true)
 	var tint = INK if preview.possible else MUTE
 	box(END_TURN, (PAPER if hovered(END_TURN) else GOLD) if preview.possible else "294946", 12, GOLD)
-	mid(x, 577, 354, "结束回合", 25, tint, true)
+	mid(x, 613, 354, "结束回合", 25, tint, true)
 	var summary = "%d 座开工  ·  净变化  贡品 %+d  灵力 %+d" % [
 		preview.active.size(), preview.delta["贡品"], preview.delta["灵力"]
 	]
@@ -605,7 +644,7 @@ func draw_seals(preview):
 			missing.append("缺 %d 木" % (n.due - n.fuel))
 		summary = "、".join(missing) + "  ·  下回合每批 −%d" % n.next_penalty
 		tint = "883a26"
-	mid(x, 607, 354, summary, 16, tint)
+	mid(x, 643, 354, summary, 16, tint)
 
 
 func draw_hand():
@@ -628,7 +667,7 @@ func draw_hand():
 				break
 	if selected >= 0:
 		info = Village.YAO[game.kinds[selected]] + "  ·  点房屋入驻或换位，点手牌区空白处召回。"
-	txt(35, 685, 1120, info, 21, GOLD)
+	txt(35, 716, 1120, info, 21, GOLD)
 	if game.hand.size() > PAGE_SIZE:
 		for rect in [PAGE_LEFT, PAGE_RIGHT]:
 			box(rect, "375751" if hovered(rect) else INK, 8, MUTE)
@@ -639,13 +678,13 @@ func draw_hand():
 				"‹" if rect == PAGE_LEFT else "›",
 				25
 			)
-		mid(1364, 685, 101, "%d / %d" % [page + 1, 1 + (game.hand.size() - 1) / PAGE_SIZE], 17)
+		mid(1364, 716, 101, "%d / %d" % [page + 1, 1 + (game.hand.size() - 1) / PAGE_SIZE], 17)
 	else:
-		txt(1155, 685, 410, "拖动或点选派遣   /   右键召回", 17, MUTE, HORIZONTAL_ALIGNMENT_RIGHT)
+		txt(1155, 716, 410, "拖动或点选派遣   /   右键召回", 17, MUTE, HORIZONTAL_ALIGNMENT_RIGHT)
 	box(HAND, "19383c", 15, "355351")
 	if game.hand.is_empty():
-		mid(32, 777, 1536, "小妖全部在岗", 25, MUTE, true)
-		mid(32, 817, 1536, "右键召回，或拖动小妖交换岗位。", 18, MUTE)
+		mid(32, 797, 1536, "小妖全部在岗", 25, MUTE, true)
+		mid(32, 837, 1536, "右键召回，或拖动小妖交换岗位。", 18, MUTE)
 	for i in cards:
 		var r = card(i)
 		var uid = game.hand[i]
@@ -654,13 +693,13 @@ func draw_hand():
 		var tone = TONES[game.job_row(id)]
 		var focus = hovered(r) or selected == uid
 		box(r, "fff1d1" if focus else "ead9b6", 12, GOLD if focus else "94794d", 3 if focus else 1)
-		portrait(x + 44, 780, id, 32)
-		txt(x + 85, 778, 90, Village.YAO[id], 22, INK, HORIZONTAL_ALIGNMENT_LEFT, true)
-		box(Rect2(x + 9, 815, 163, 34), INK, 8)
-		mid(x + 9, 832, 163, game.specialty(id), 17, tone)
+		portrait(x + 44, 800, id, 32)
+		txt(x + 85, 798, 90, Village.YAO[id], 22, INK, HORIZONTAL_ALIGNMENT_LEFT, true)
+		box(Rect2(x + 9, 834, 163, 34), INK, 8)
+		mid(x + 9, 851, 163, game.specialty(id), 17, tone)
 	if game.hand.size() > 0 and game.hand.size() <= 5:
-		txt(1198, 771, 343, "原料 → 贡品坊 → 祭坛 → 灵力", 18, PAPER)
-		txt(1198, 812, 343, "点左侧「村落」调整口粮，查看寒潮。", 17, MUTE)
+		txt(1198, 796, 343, "原料 → 贡品坊 → 祭坛 → 灵力", 18, PAPER)
+		txt(1198, 837, 343, "点「四季历」查看产量与过冬用量。", 17, MUTE)
 
 
 func draw_dialog():

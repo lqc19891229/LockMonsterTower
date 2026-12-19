@@ -7,6 +7,10 @@ const PAPER = "fff1ce"
 const MUTE = "a6c1b7"
 const GREEN = "9fd3a0"
 const TONES = ["92c6a3", "f2b57b", "bdb2e6", "7cdbda"]
+const SEASON_TONES = ["b6df91", "67dbbb", "ffbe70", "a1d9ff"]
+const SEASON_BG = ["112d2c", "0e2c33", "2a2828", "172938"]
+const LEAVES = ["98c866", "4eaf73", "d98a49", "95b7c8"]
+var season_index = 0
 var font = SystemFont.new()
 var title_font = SystemFont.new()
 var styles = {}
@@ -197,7 +201,7 @@ func hut(x, y, row, building):
 		dot(x, y - 16, 15, "92b862")
 		symbol(x, y - 6, "野果")
 		return
-	var accent = TONES[row]
+	var accent = "e1f3ff" if season_index == 3 else TONES[row]
 	box(Rect2(x - 22, y - 6, 44, 29), "c58050", 3)
 	box(Rect2(x - 8, y + 1, 16, 22), "553b34", 2)
 	for d in [-1, 1]:
@@ -205,6 +209,9 @@ func hut(x, y, row, building):
 	poly(x, y, [-34, -5, -22, -11, 0, -26, 22, -11, 34, -5, 26, -2, -26, -2], "20383b")
 	line(x - 32, y - 5, x, y - 26, accent, 3)
 	line(x, y - 26, x + 32, y - 5, accent, 3)
+	if season_index == 3:
+		line(x - 22, y - 11, x, y - 26, accent, 5)
+		line(x, y - 26, x + 22, y - 11, accent, 5)
 	line(x - 25, y + 23, x + 25, y + 23, "88634c", 4)
 	if building != "住房":
 		var recipe = Village.Recipes.BUILDINGS[building][0]
@@ -212,9 +219,12 @@ func hut(x, y, row, building):
 
 
 func tower(x, y, level):
-	box(Rect2(x, y, 354, 224), "2a5459", 16)
+	var sky = ["386260", "265a6b", "664944", "374e6e"][season_index]
+	var ridge = ["578475", "408080", "a36546", "789ab3"][season_index]
+	var valley = ["2c534b", "1c4949", "603f35", "355672"][season_index]
+	box(Rect2(x, y, 354, 224), sky, 16)
 	dot(x + 221, y + 74, 55, "e1bf83")
-	dot(x + 221, y + 74, 48, "ffe3a7")
+	dot(x + 221, y + 74, 48, "edf6ff" if season_index == 3 else "ffe3a7")
 	for i in range(27):
 		var sx = x + 12 + (i * 73) % 322
 		var sy = y + 11 + (i * 37) % 98
@@ -223,13 +233,13 @@ func tower(x, y, level):
 		x,
 		y,
 		[0, 134, 52, 69, 106, 121, 130, 105, 214, 165, 303, 94, 354, 149, 354, 194, 0, 194],
-		"457070"
+		ridge
 	)
 	poly(
 		x,
 		y,
 		[0, 123, 51, 147, 86, 113, 160, 171, 238, 155, 304, 128, 354, 101, 354, 200, 0, 200],
-		"204349"
+		valley
 	)
 	for i in range(6):
 		var sx = x + [25, 52, 78, 278, 310, 330][i]
@@ -238,6 +248,10 @@ func tower(x, y, level):
 		for t in range(3):
 			var w = 10 + 5 * t
 			poly(sx, sy + 12 * t, [0, -19, w, 9, -w, 9], INK)
+			if season_index == 3:
+				poly(sx, sy + 12 * t, [0, -19, w * 0.65, -1, 0, -5, -w * 0.65, -1], "c1deef")
+			elif season_index == 2:
+				poly(sx, sy + 12 * t, [0, -19, w, 6, -w, 6], "bd693d")
 	box(Rect2(x, y + 178, 354, 32), INK, 0)
 	box(Rect2(x, y + 187, 354, 37), INK, 14)
 	var cx = x + 173
@@ -251,6 +265,9 @@ func tower(x, y, level):
 			box(Rect2(cx + j * (w - 10) - 4, cy + 5, 8, 16), "ffda77" if i < level else "432e2b", 1)
 		poly(cx, cy, [-w - 21, -4, -w, 0, 0, -20, w, 0, w + 21, -4, w + 8, 6, -w - 8, 6], "112b32")
 		line(cx - w - 12, cy + 5, cx + w + 12, cy + 5, GOLD, 2)
+		if season_index == 3:
+			line(cx - w - 12, cy - 5, cx, cy - 20, "d9effd", 4)
+			line(cx, cy - 20, cx + w + 12, cy - 5, "d9effd", 4)
 		for d in [-1, 1]:
 			dot(cx + d * (w + 10), cy + 11, 3, "ff9464")
 	mid(x + 8, y + 201, 338, Village.VOICE[level], 18, PAPER, true)
@@ -266,7 +283,7 @@ func landscape_icon(x, y, terrain):
 				var v = y + (5 if k else -4)
 				line(u, v, u, v + 16, "bc8050", 4)
 				for j in 2:
-					poly(u, v + j * 8, [-11, 5, 0, -17, 11, 5], "6ba779" if k else "a5d477")
+					poly(u, v + j * 8, [-11, 5, 0, -17, 11, 5], LEAVES[season_index] if k else SEASON_TONES[season_index])
 			if terrain == "原始森林":
 				dot(x + 14, y + 9, 5, "f28356")
 				dot(x + 20, y + 12, 4, "ed6948")
@@ -274,7 +291,7 @@ func landscape_icon(x, y, terrain):
 			var peach = terrain == "灵桃林"
 			poly(x, y, [-11, 19, -3, 11, -5, -8, 4, -9, 4, 11, 12, 19], "b27c51")
 			for k in [-1, 1, 0]:
-				dot(x + k * 11, y - (3 if k else 12), 12, "ef9a98" if peach else ("59986e" if k else "87b461"))
+				dot(x + k * 11, y - (3 if k else 12), 12, "ef9a98" if peach else (LEAVES[season_index] if k else SEASON_TONES[season_index]))
 			if terrain != "百年古树":
 				for k in [-1, 1, 0]:
 					dot(x + k * 12, y - (0 if k else 11), 5, "ffda99" if peach else "f07943")
