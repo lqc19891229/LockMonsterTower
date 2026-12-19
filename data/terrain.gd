@@ -1,0 +1,38 @@
+extends RefCounted
+
+# 特殊地形对所有可选建筑给予相同的主产量加成。副产物另算仓容和目标。
+const NORMAL = ["松树林", "岩石群", "野果丛", "肥沃土地", "灵草丛"]
+const SPECIAL = ["竹林", "百年古树", "灵桃林", "河谷", "矿山", "花谷", "沃野", "原始森林"]
+const SITES = {
+	"松树林": {"options": ["伐木场"]},
+	"岩石群": {"options": ["采石场"]},
+	"野果丛": {"options": ["果园"]},
+	"肥沃土地": {"options": ["稻田"]},
+	"灵草丛": {"options": ["采药棚"]},
+	"竹林": {"options": ["伐木场"], "bonus": 1},
+	"百年古树": {"options": ["伐木场"], "bonus": 2, "extra": "灵草"},
+	"灵桃林": {"options": ["果园"], "bonus": 1, "extra": "灵草"},
+	"河谷": {"options": ["稻田", "采药棚"], "bonus": 1},
+	"矿山": {"options": ["采石场"], "bonus": 2},
+	"花谷": {"options": ["果园", "采药棚"], "bonus": 1},
+	"沃野": {"options": ["稻田"], "bonus": 2},
+	"原始森林": {"options": ["伐木场", "果园"], "bonus": 1}
+}
+
+
+static func generate(map_seed):
+	var rng = RandomNumberGenerator.new()
+	rng.seed = map_seed
+	var food = ["野果丛", "肥沃土地"][rng.randi_range(0, 1)]
+	var sites = ["松树林", "岩石群", food]
+	for j in 3:
+		sites.append(NORMAL[rng.randi_range(0, NORMAL.size() - 1)])
+	for j in 2:
+		sites.append(SPECIAL[rng.randi_range(0, SPECIAL.size() - 1)])
+	# 用地图自己的随机数生成器洗牌，方便复现，不受招募和来访次序影响。
+	for i in range(sites.size() - 1, 0, -1):
+		var j = rng.randi_range(0, i)
+		var tmp = sites[i]
+		sites[i] = sites[j]
+		sites[j] = tmp
+	return {"sites": sites, "food": food}

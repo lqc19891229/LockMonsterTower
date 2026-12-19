@@ -46,11 +46,16 @@ func _process(delta):
 
 
 func row_summary(row):
-	return Rect2(32, 135 + row * 130, 182, 118)
+	if row == 0:
+		return Rect2(32, 120, 182, 204)
+	return Rect2(32, 120 + (row + 1) * 106, 182, 98)
 
 
 func tile(i):
-	return Rect2(226 + (i % 5) * 195, 135 + (i / 5) * 130, 185, 118)
+	var row = Village.row_of(i)
+	if row == 0:
+		return Rect2(226 + (i % 4) * 244, 120 + (i / 4) * 106, 234, 98)
+	return Rect2(226 + (i - Village.row_start(row)) * 195, row_summary(row).position.y, 185, 98)
 
 
 func card(i):
@@ -161,7 +166,7 @@ func drop(id, p):
 func open_build(i):
 	plot = i
 	dialog = "build"
-	choices = Village.OPTIONS[i / Village.COLS].duplicate()
+	choices = game.options_at(i).duplicate()
 	clear_selection()
 
 
@@ -290,7 +295,7 @@ func click(p):
 				open_build(i)
 			elif selected >= 0 and selected != game.slots[i]:
 				drop(selected, p)
-			elif p.y >= r.position.y + 76 or game.slots[i] < 0:
+			elif p.y >= r.position.y + 62 or game.slots[i] < 0:
 				manage(i)
 			elif game.slots[i] >= 0:
 				selected = game.slots[i] if selected < 0 else -1
@@ -367,12 +372,64 @@ func _draw():
 	if dialog == "reset":
 		draw_rect(Rect2(0, 0, 1600, 900), Color("091c22cc"))
 		box(Rect2(542, 325, 516, 250), "214244", 20, GOLD)
-		mid(555, 380, 490, "重新开始？", 32, GOLD, true)
-		mid(555, 430, 490, "当前村庄和解封进度将被清空。", 20)
+		mid(555, 380, 490, "重新生成地图？", 32, GOLD, true)
+		mid(555, 430, 490, "后山会重新随机生成，当前村庄与进度将清空。", 20)
 		box(CANCEL, "34585b" if CANCEL.has_point(pointer) else INK)
 		box(CONFIRM, PAPER if CONFIRM.has_point(pointer) else GOLD)
 		mid(636, 505, 154, "继续游戏")
 		mid(810, 505, 154, "重新开始", 20, INK)
+
+
+func draw_mountain(i, preview):
+	var t = tile(i)
+	var x = t.position.x
+	var y = t.position.y
+	var b = game.buildings[i]
+	var id = game.slots[i]
+	var land = game.terrain[i]
+	var special = game.site_bonus(i) > 0
+	var moving_here = moving >= 0 and Village.row_of(moving) == 0
+	var valid = not moving_here or moving == i or not game.move_error(moving, i)
+	var focus = (hovered(t) and valid) or (selected >= 0 and selected == id) or moving == i
+	var glow = flash > 0 and i in game.active
+	var border = GOLD if special else ("89bc99" if b else "416a62")
+	var fill = "284b44" if b else ("2e4740" if special else "1a3939")
+	box(t, "416451" if glow or focus else fill, 12, GOLD if focus else border, 2 if focus else 1)
+	landscape_icon(x + 36, y + 33, land)
+	txt(x + 73, y + 20, 114, land, 20, GOLD if special else PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
+	if id >= 0:
+		portrait(x + 205, y + 32, game.kinds[id], 21)
+	elif special:
+		mid(x + 169, y + 20, 57, "+%d" % game.site_bonus(i), 18, GOLD, true)
+	var label = "  /  ".join(game.options_at(i))
+	var bottom = "＋ 开发  ·  %d 木材" % Village.BUILD_COST
+	var ink = MUTE
+	if special:
+		bottom = "＋ 开发  ·  " + game.site_effect(i)
+		ink = GOLD
+	if b:
+		label = "%s · %d 级" % [b, game.tiers[i] + 1]
+		var step = preview.details[i]
+		bottom = step.status
+		if step.key:
+			bottom = "%s  ·  %s +%d" % [Village.YAO[game.kinds[id]], Village.Recipes.BOOK[step.key].product, step.amount]
+			if step.extra:
+				bottom += "  %s +1" % step.extra
+			ink = "90e0bc"
+		elif step.status == "待入驻":
+			bottom = "待入驻  ·  " + game.describe(b, game.tiers[i], game.site_bonus(i))
+			if game.extra_product(i):
+				bottom += " + 1灵草"
+		else:
+			ink = "ffb187"
+	if moving_here:
+		bottom = "取消移动" if moving == i else ("交换建筑" if b else "移到这里")
+		if not valid:
+			bottom = "地形不符"
+		ink = GOLD if valid else "bd9484"
+	txt(x + 73, y + 47, 123 if id >= 0 else 151, label, 16, MUTE)
+	box(Rect2(x + 7, y + 63, 220, 29), "163236" if valid else "383434", 7)
+	mid(x + 10, y + 77, 214, bottom + "  ›", 16, ink)
 
 
 func draw_row(row, preview):
@@ -381,35 +438,43 @@ func draw_row(row, preview):
 	var y = r.position.y
 	var tone = TONES[row]
 	box(r, "183539", 13, "355652")
-	box(Rect2(32, y + 14, 4, 90), tone, 2)
-	mid(34, y + 24, 178, data[0] + " · " + data[1], 23, tone, true)
-	var lines = []
+	box(Rect2(32, y + 14, 4, r.size.y - 28), tone, 2)
+	mid(34, y + 21, 178, data[0] + " · " + data[1], 22, tone, true)
+	if row == 0:
+		mid(40, y + 51, 166, "八处资源  ·  两处特殊", 15, GOLD)
+		line(53, y + 71, 192, y + 71, "41655c")
+		mid(40, y + 90, 166, "预计采集", 16, MUTE)
+		var outputs = preview.outputs[0]
+		var j = 0
+		for key in outputs:
+			mid(41 + (j % 2) * 82, y + 116 + (j / 2) * 23, 82, "%s +%d" % [key, outputs[key]], 16, PAPER)
+			j += 1
+		if not outputs:
+			mid(40, y + 128, 166, "暂无产出", 17, MUTE)
+		var tip = "金边地块有额外产出"
+		if preview.emergency:
+			tip = "应急采集" + preview.emergency if preview.gathered else ("需要手牌小妖" if not game.hand else "已达目标")
+		mid(40, y + 184, 166, tip, 15, tone)
+		for i in Village.MOUNTAIN_SIZE:
+			draw_mountain(i, preview)
+		return
 	if row == 1:
-		lines = ["床位  %d / %d" % [game.kinds.size(), game.pop_limit()], "每种仓容  %d" % game.store_limit()]
+		mid(40, y + 51, 166, "床位  %d / %d" % [game.kinds.size(), game.pop_limit()], 17, MUTE)
+		mid(40, y + 76, 166, "每种仓容  %d" % game.store_limit(), 17, MUTE)
 	else:
 		var produced = []
 		for k in preview.outputs[row]:
 			produced.append("%s +%d" % [k, preview.outputs[row][k]])
-		for j in range(0, produced.size(), 2):
-			lines.append("  ".join(produced.slice(j, j + 2)))
-		if row == 0 and preview.emergency:
-			lines.append("应急采集" if preview.gathered else ("需要手牌小妖" if not game.hand else "已达目标"))
-		if not lines:
-			lines.append("暂无产出")
-	var center = 75
-	if row != 1 and preview.outputs[row] and lines.size() < 3:
-		mid(40, y + 52, 166, "本行产出", 15, MUTE)
-		center = 87
-	for j in lines.size():
-		mid(40, y + center + (j - (lines.size() - 1) * 0.5) * 23, 166, lines[j], 17, MUTE)
+		mid(40, y + 50, 166, "本行产出", 15, MUTE)
+		mid(40, y + 76, 166, "  ".join(produced) if produced else "暂无产出", 17, MUTE)
 	var first_plot = true
-	for col in Village.COLS:
-		var i = row * Village.COLS + col
+	for col in Village.row_size(row):
+		var i = Village.row_start(row) + col
 		var t = tile(i)
 		var x = t.position.x
 		var id = game.slots[i]
 		var glow = flash > 0 and i in game.active
-		var movable = moving >= 0 and moving / Village.COLS == row
+		var movable = moving >= 0 and Village.row_of(moving) == row
 		var focus = (
 			(hovered(t) and (moving < 0 or movable))
 			or (selected >= 0 and selected == id)
@@ -419,17 +484,17 @@ func draw_row(row, preview):
 		if not b:
 			box(t, "274747" if focus else "173238", 12, GOLD if focus else "315052")
 			if movable:
-				mid(x, y + 58, 185, "移到这里", 19, GOLD)
+				mid(x, y + 48, 185, "移到这里", 19, GOLD)
 			elif focus or first_plot:
-				mid(x, y + 32, 185, "＋", 26, GOLD if focus else "76968b")
-				mid(x, y + 64, 185, ["建设采集点", "建设村落", "厨房 / 酿酒坊", "贡品坊 / 祭坛"][row], 18, MUTE)
+				mid(x, y + 21, 185, "＋", 26, GOLD if focus else "76968b")
+				mid(x, y + 49, 185, ["建设采集点", "建设村落", "厨房 / 酿酒坊", "贡品坊 / 祭坛"][row], 18, MUTE)
 				var price = "%d 木材" % Village.BUILD_COST + (" 起" if row == 3 else "")
-				mid(x, y + 92, 185, price, 16, GOLD if game.stock["木材"] >= Village.BUILD_COST else MUTE)
+				mid(x, y + 76, 185, price, 16, GOLD if game.stock["木材"] >= Village.BUILD_COST else MUTE)
 			else:
-				mid(x, y + 55, 185, "＋", 32, "597c73")
+				mid(x, y + 44, 185, "＋", 32, "597c73")
 				for j in 4:
 					var px = x + 15 + (i * 27 + j * 41) % 151
-					var py = y + 93 + (i * 11 + j * 7) % 14
+					var py = y + 73 + (i * 11 + j * 7) % 14
 					line(px, py, px - 4, py - 6, "305251")
 					line(px, py, px + 4, py - 9, "305251")
 			first_plot = false
@@ -442,17 +507,17 @@ func draw_row(row, preview):
 			3 if focus or glow else 1
 		)
 		if id == -1:
-			hut(x + 40, y + 40, row, b)
+			hut(x + 40, y + 31, row, b)
 		else:
-			portrait(x + 40, y + 42, game.kinds[id], 28)
+			portrait(x + 40, y + 32, game.kinds[id], 24)
 		var caption = "%s · %d" % [b, game.tiers[i] + 1]
-		txt(x + 78, y + 25, 100, caption, 20, PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
+		txt(x + 78, y + 19, 100, caption, 20, PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
 		var status = "待入驻"
 		if b in Village.HELPERS:
 			status = "主动招募" if b == "招妖幡" else "持续生效"
 		if id >= 0:
 			status = Village.YAO[game.kinds[id]]
-		txt(x + 78, y + 56, 100, status, 17, MUTE if id < 0 else tone)
+		txt(x + 78, y + 45, 100, status, 17, MUTE if id < 0 else tone)
 		var bonus = game.worker_bonus(i)
 		var label = game.describe(b, game.tiers[i], bonus)
 		var color = GOLD if row == 1 or bonus else MUTE
@@ -469,8 +534,8 @@ func draw_row(row, preview):
 		if movable:
 			label = "取消移动" if moving == i else "交换建筑"
 			color = GOLD
-		box(Rect2(x + 9, y + 79, 167, 31), "405c54" if focus or row == 1 else "163236", 7)
-		mid(x + 9, y + 94, 167, label + "  ›", 16, color)
+		box(Rect2(x + 9, y + 63, 167, 29), "405c54" if focus or row == 1 else "163236", 7)
+		mid(x + 9, y + 77, 167, label + "  ›", 16, color)
 
 
 func draw_seals(preview):
@@ -521,6 +586,19 @@ func draw_hand():
 	var info = game.message
 	if moving >= 0:
 		info = "移动「%s」 ·  点同一行的建筑交换位置，或点空地搬迁。Esc 取消。" % game.buildings[moving]
+		if Village.row_of(moving) == 0:
+			info = "移动「%s」 ·  选择兼容地块。交换时双方都须符合地形，地形加成留在原地。" % game.buildings[moving]
+			for target in Village.MOUNTAIN_SIZE:
+				if not hovered(tile(target)) or target == moving:
+					continue
+				var reason = game.move_error(moving, target)
+				if reason:
+					info = reason + "  请选择其他资源点。"
+				else:
+					info = "迁入%s  ·  %s  →  %s" % [
+						game.terrain[target], game.site_effect(moving), game.site_effect(target)
+					]
+				break
 	if selected >= 0:
 		info = Village.YAO[game.kinds[selected]] + "  ·  点房屋入驻或换位，点手牌区空白处召回。"
 	txt(35, 685, 1120, info, 21, GOLD)
@@ -564,11 +642,13 @@ func draw_dialog():
 	var b = game.buildings[plot]
 	var title = ""
 	var hint = ""
-	var row = plot / Village.COLS
+	var row = Village.row_of(plot)
 	if dialog == "build":
 		title = Village.ROWS[row][0] + "   /   选择建筑"
 		if b:
 			title = "改建「%s」  /  选择新建筑" % b
+		if row == 0:
+			title = "%s  /  %s  ·  %s" % [game.terrain[plot], "改建" if b else "选择建筑", game.site_effect(plot)]
 		hint = "现有 %d 木材、%d 石材。" % [game.stock["木材"], game.stock["石材"]]
 		if b:
 			hint += "保留住户，重置为一级和默认配方，原建筑不返还材料。"
@@ -597,7 +677,9 @@ func draw_dialog():
 				price += " + %d 石材" % cost["石材"]
 			mid(x, 379, 216, "建造  " + price, 16, GOLD)
 			name = action
-			label = game.describe(action)
+			label = game.describe(action, 0, game.site_bonus(plot))
+			if game.extra_product(plot):
+				label += " + 1灵草"
 			if action in ["厨房", "酿酒坊", "贡品坊"]:
 				var recipes = Village.Recipes.BUILDINGS[action]
 				label = "%d 种配方 · %s" % [recipes.size(), Village.Recipes.BOOK[recipes[0]].product]

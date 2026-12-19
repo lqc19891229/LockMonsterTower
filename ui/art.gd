@@ -236,3 +236,60 @@ func tower(x, y, level):
 		for d in [-1, 1]:
 			dot(cx + d * (w + 10), cy + 11, 3, "ff9464")
 	mid(x + 8, y + 201, 338, Village.VOICE[level], 18, PAPER, true)
+
+
+# 后山资源图标。已开发地块仍显示自然资源，便于判断可迁移位置。
+func landscape_icon(x, y, terrain):
+	dot(x, y, 28, "132f33")
+	match terrain:
+		"松树林", "原始森林":
+			for k in [-1, 1, 0]:
+				var u = x + k * 13
+				var v = y + (5 if k else -4)
+				line(u, v, u, v + 16, "bc8050", 4)
+				for j in 2:
+					poly(u, v + j * 8, [-11, 5, 0, -17, 11, 5], "6ba779" if k else "a5d477")
+			if terrain == "原始森林":
+				dot(x + 14, y + 9, 5, "f28356")
+				dot(x + 20, y + 12, 4, "ed6948")
+		"百年古树", "灵桃林", "野果丛":
+			var peach = terrain == "灵桃林"
+			poly(x, y, [-11, 19, -3, 11, -5, -8, 4, -9, 4, 11, 12, 19], "b27c51")
+			for k in [-1, 1, 0]:
+				dot(x + k * 11, y - (3 if k else 12), 12, "ef9a98" if peach else ("59986e" if k else "87b461"))
+			if terrain != "百年古树":
+				for k in [-1, 1, 0]:
+					dot(x + k * 12, y - (0 if k else 11), 5, "ffda99" if peach else "f07943")
+			else:
+				symbol(x + 12, y + 9, "灵草")
+		"竹林":
+			for k in [-1, 0, 1]:
+				var u = x + 10 * k
+				line(u, y + 18, u + 3, y - 20, "8cc76c", 5)
+				for j in [-8, 6]:
+					line(u - 2, y + j, u + 4, y + j, "d0da86", 2)
+					poly(u, y + j, [0, 0, 7, -8, 13, -8, 7, -2], "77b287")
+		"岩石群", "矿山":
+			symbol(x, y - 9, "石材")
+			symbol(x - 10, y + 6, "石材")
+			symbol(x + 10, y + 9, "石材")
+			if terrain == "矿山":
+				poly(x, y, [-8, 6, -1, -16, 6, -9, 4, 5], GOLD)
+				poly(x, y, [1, 7, 12, -8, 17, -4, 10, 7], "e29a59")
+		"肥沃土地", "沃野":
+			poly(x, y, [-25, 9, 0, 0, 25, 9, 0, 22], "a36e4d")
+			wheat(x, y - 6)
+			if terrain == "沃野":
+				wheat(x - 13, y)
+				wheat(x + 13, y)
+		"河谷":
+			poly(x, y, [-24, 6, -11, -17, 0, -4, 12, -20, 24, 6], "88b886")
+			poly(x, y, [-1, -5, 8, 0, -3, 6, 18, 14, -7, 22, -19, 12, -9, 5, 0, 1], "66c6ca")
+			line(x - 9, y + 11, x + 3, y + 14, "c7f4dd", 2)
+		"花谷", "灵草丛":
+			symbol(x - 7, y + 4, "灵草")
+			symbol(x + 8, y + 8, "灵草")
+			if terrain == "花谷":
+				for k in [-1, 0, 1]:
+					dot(x + k * 12, y - (8 if k else 17), 6, "ee90a7")
+					dot(x + k * 12, y - (8 if k else 17), 2, GOLD)

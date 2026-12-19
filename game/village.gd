@@ -1,6 +1,9 @@
 extends RefCounted
 
+const Terrain = preload("res://data/terrain.gd")
+const MOUNTAIN_SIZE = 8
 const COLS = 5
+const BOARD_SIZE = MOUNTAIN_SIZE + 3 * COLS
 const BUILD_COST = 3
 const ALTAR_STONE = 2
 const UPGRADE_COST = [{"木材": 5, "石材": 1}, {"木材": 8, "石材": 2}]
@@ -29,7 +32,10 @@ const FUR = ["bd795b", "f5e4ce", "bb7f49", "ec7945", "765347", "d4914c", "93abb8
 const JOB = ["伐木场", "稻田", "酿酒坊", "祭坛", "采石场", "果园", "厨房", "采药棚"]
 const HELPERS = {"仓库": 5, "住房": 1, "招妖幡": 3}
 const BONUS = {"仓库": 5, "住房": 1, "招妖幡": 1}
-const OPENING = {0: "伐木场", 1: "果园", 2: "稻田", 10: "厨房", 15: "贡品坊", 16: "祭坛"}
+const OPENING = {13: "厨房", 18: "贡品坊", 19: "祭坛"}
+
+var terrain = []
+var map_seed
 
 var stock = {}
 var buildings = []
@@ -45,22 +51,78 @@ var waiting = []
 var candidates = []
 var level = 0
 var turns = 0
-var message = "兔子精去稻田，派两只小妖进贡品坊和祭坛。点「结束回合」让全村开工。"
+var message = ""
 var active = []
 var production
 
 
-func _init():
+func _init(seed_value = null):
+	map_seed = randi() if seed_value == null else seed_value
+	var landscape = Terrain.generate(map_seed)
+	terrain = landscape.sites
+	var opening = OPENING.duplicate()
+	opening[terrain.find("松树林")] = "伐木场"
+	var food = Terrain.SITES[landscape.food].options[0]
+	opening[terrain.find(landscape.food)] = food
+	message = "本局有%s。派小妖去%s、厨房、贡品坊和祭坛，点「结束回合」。" % [landscape.food, food]
 	for key in RESOURCES:
 		stock[key] = 0
 	stock["木材"] = 3
-	for i in range(ROWS.size() * COLS):
-		buildings.append(OPENING.get(i, ""))
+	for i in BOARD_SIZE:
+		buildings.append(opening.get(i, ""))
 		tiers.append(0)
 		invested.append({})
 		slots.append(-1)
 	visitors.shuffle()
 	production = Production.new(RESOURCES, buildings)
+
+
+static func row_of(i):
+	return 0 if i < MOUNTAIN_SIZE else 1 + (i - MOUNTAIN_SIZE) / COLS
+
+
+static func row_start(row):
+	return 0 if row == 0 else MOUNTAIN_SIZE + (row - 1) * COLS
+
+
+static func row_size(row):
+	return MOUNTAIN_SIZE if row == 0 else COLS
+
+
+func site(i):
+	if i < 0 or i >= MOUNTAIN_SIZE:
+		return {}
+	return Terrain.SITES[terrain[i]]
+
+
+func options_at(i):
+	if i < 0 or i >= BOARD_SIZE:
+		return []
+	return site(i).options if i < MOUNTAIN_SIZE else OPTIONS[row_of(i)]
+
+
+func site_bonus(i):
+	return site(i).get("bonus", 0)
+
+
+func extra_product(i):
+	return site(i).get("extra", "")
+
+
+func site_effect(i):
+	if not site_bonus(i):
+		return "普通资源"
+	var text = "主产量 +%d" % site_bonus(i)
+	if extra_product(i):
+		text += "  ·  %s +1" % extra_product(i)
+	return text
+
+
+func site_label(i):
+	var text = "%s · 第 %d 格" % [ROWS[row_of(i)][0], i - row_start(row_of(i)) + 1]
+	if i < MOUNTAIN_SIZE:
+		text += "  /  " + terrain[i]
+	return text
 
 
 func won():
@@ -130,17 +192,24 @@ func describe(b, tier = 0, bonus = 0):
 	return Recipes.label(Recipes.available(b, tier)[0], tier, bonus)
 
 
+func move_error(source, target):
+	if source < 0 or target < 0 or source >= BOARD_SIZE or target >= BOARD_SIZE:
+		return "请选择棋盘内的地块。"
+	if not buildings[source] or source == target or row_of(source) != row_of(target):
+		return "请在同一区域选择其他格子。"
+	if buildings[source] not in options_at(target):
+		return "%s无法迁入%s。" % [buildings[source], terrain[target]]
+	if buildings[target] and buildings[target] not in options_at(source):
+		return "无法交换，%s不能建在%s。" % [buildings[target], terrain[source]]
+	return ""
+
+
 func move_building(source, target):
-	if (
-		won()
-		or source < 0
-		or target < 0
-		or source >= buildings.size()
-		or target >= buildings.size()
-	):
+	if won():
 		return false
-	if not buildings[source] or source == target or source / COLS != target / COLS:
-		message = "请在同一区域选择其他格子。"
+	var error = move_error(source, target)
+	if error:
+		message = error
 		return false
 	for items in [buildings, tiers, slots, production.plans, invested]:
 		var other = items[target]
@@ -163,7 +232,7 @@ func pay_materials(cost):
 		if stock[key] < cost[key]:
 			message = (
 				"还缺 %d %s，先去后山%s。"
-				% [cost[key] - stock[key], key, "建采石场采石" if key == "石材" else "采集"]
+				% [cost[key] - stock[key], key, "在岩石群或矿山建采石场" if key == "石材" else "采集"]
 			)
 			return false
 	for key in cost:
@@ -172,7 +241,10 @@ func pay_materials(cost):
 
 
 func build(i, b):
-	if won() or i < 0 or i >= slots.size() or b not in OPTIONS[i / COLS]:
+	if won() or i < 0 or i >= slots.size():
+		return false
+	if b not in options_at(i):
+		message = "此处仅可建造%s。" % "、".join(options_at(i))
 		return false
 	if buildings[i] == b:
 		return false
@@ -251,6 +323,8 @@ func demolish(i):
 	for key in preview.refund:
 		stock[key] += preview.refund[key]
 	message = "已拆除%s。" % buildings[i]
+	if i < MOUNTAIN_SIZE:
+		message += "%s 已保留，可重新开发。" % terrain[i]
 	if id >= 0:
 		message += "%s 已回到手牌。" % YAO[kinds[id]]
 	buildings[i] = ""

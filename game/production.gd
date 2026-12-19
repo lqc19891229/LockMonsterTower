@@ -172,15 +172,23 @@ func simulate(game):
 		gathered = true
 
 	for i in producers + altars:
-		var step = plan_step(stock, i, game.tiers[i], game.worker_bonus(i), cap, game.slots[i] >= 0)
+		var bonus = game.worker_bonus(i) + game.site_bonus(i)
+		var step = plan_step(stock, i, game.tiers[i], bonus, cap, game.slots[i] >= 0)
+		step.extra = ""
 		details[i] = step
 		if not step.key:
 			continue
 		apply_batch(stock, step.key, step)
 		fired.append(i)
 		var product = Recipes.BOOK[step.key].product
-		var output = yields[i / game.COLS]
+		var output = yields[game.row_of(i)]
 		output[product] = output.get(product, 0) + step.amount
+		# 仅主产物实际入库后才有副产物。副产物满仓或达标时不阻塞主产物。
+		var extra = game.extra_product(i)
+		if extra and stock[extra] < cap and (not targets[extra] or stock[extra] < targets[extra]):
+			stock[extra] += 1
+			output[extra] = output.get(extra, 0) + 1
+			step.extra = extra
 	var delta = {}
 	var terms = []
 	for key in stock:

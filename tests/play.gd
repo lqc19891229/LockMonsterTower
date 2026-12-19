@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Fixture = preload("res://tests/fixture.gd")
 const Village = preload("res://game/village.gd")
 const Main = preload("res://ui/main.gd")
 var failures = 0
@@ -32,13 +33,15 @@ func _initialize():
 
 
 func test_board():
-	var g = Village.new()
-	check(g.buildings.size() == 20 and g.kinds.size() == 4, "opening")
+	var g = Fixture.village()
+	check(g.buildings.size() == 23 and g.kinds.size() == 4, "opening")
 	check(g.buildings[1] == "果园" and g.buildings[2] == "稻田", "separate orchard and field")
 	g.end_turn()
 	g.unseal()
 	check(g.turns == 0 and g.level == 0, "no negative resources")
-	check(not g.build(6, "果园") and not g.build(5, "稻田"), "no cross-row buildings")
+	check(not g.build(9, "果园") and not g.build(8, "稻田"), "no cross-row buildings")
+	g.terrain[3] = "松树林"
+	g.terrain[4] = "松树林"
 	check(g.build(3, "伐木场") and not g.build(4, "伐木场"), "construction cost")
 	g.move_unit(0, 4)
 	check(0 in g.hand, "no units on land")
@@ -55,30 +58,30 @@ func test_board():
 	g.end_turn()
 	check(g.stock["木材"] == 10 and g.stock["野果"] == 3, "independent caps and orchard")
 	g.stock["熟食"] = 10
-	g.move_unit(2, 10)
+	g.move_unit(2, 13)
 	g.move_unit(0, -1)
 	var count = g.turns
 	g.end_turn()
 	check(g.turns == count and g.stock["野果"] == 3, "full inventory preserves input")
 	g.stock["灵力"] = 100
-	g.move_unit(0, 15)
-	g.move_unit(1, 16)
+	g.move_unit(0, 18)
+	g.move_unit(1, 19)
 	g.end_turn()
 	check(g.stock["灵力"] == 102 and g.stock["熟食"] == 7 and g.stock["贡品"] == 1, "uncapped spirit")
 	g.move_unit(0, -1)
 	g.move_unit(2, -1)
-	check(g.build(6, "仓库") and g.store_limit() == 20, "passive warehouse")
-	check(not g.upgrade(6) and g.stock["木材"] == 7, "stone required, wood retained")
+	check(g.build(9, "仓库") and g.store_limit() == 20, "passive warehouse")
+	check(not g.upgrade(9) and g.stock["木材"] == 7, "stone required, wood retained")
 	g.stock["石材"] = 6
-	check(g.upgrade(6) and g.store_limit() == 30, "upgrade warehouse")
+	check(g.upgrade(9) and g.store_limit() == 30, "upgrade warehouse")
 	g.add_unit(5)
-	g.move_unit(4, 6)
+	g.move_unit(4, 9)
 	check(g.store_limit() == 35, "squirrel bonus")
 	g.stock["木材"] = 35
 	g.move_unit(4, -1)
-	check(g.slots[6] == 4 and g.stock["木材"] == 35, "protect stock on recall")
-	check(not g.build(6, "招妖幡") and g.tiers[6] == 1, "protect on rebuild")
-	check(g.upgrade(6) and g.store_limit() == 55 and not g.upgrade(6), "max level")
+	check(g.slots[9] == 4 and g.stock["木材"] == 35, "protect stock on recall")
+	check(not g.build(9, "招妖幡") and g.tiers[9] == 1, "protect on rebuild")
+	check(g.upgrade(9) and g.store_limit() == 55 and not g.upgrade(9), "max level")
 	g.move_unit(4, -1)
 	check(g.store_limit() == 50 and 4 in g.hand, "recall after expansion")
 	g.move_unit(1, 2)
@@ -91,18 +94,18 @@ func test_board():
 
 
 func test_recruit():
-	var g = Village.new()
-	check(g.build(6, "招妖幡"), "banner")
-	check(g.offer(6).is_empty(), "not enough food")
+	var g = Fixture.village()
+	check(g.build(9, "招妖幡"), "banner")
+	check(g.offer(9).is_empty(), "not enough food")
 	g.stock["野果"] = 6
 	g.stock["粮食"] = 7
 	check(g.payment(true)["野果"] == 5 and g.payment(false)["粮食"] == 5, "choose priority")
 	g.stock["野果"] = 3
 	g.stock["粮食"] = 3
-	var offer = g.offer(6)
-	check(offer.size() == 2 and offer == g.offer(6), "stable choices")
-	check(not g.recruit(6, 7) and g.stock["粮食"] == 3, "reject forged choice")
-	check(g.recruit(6, offer[0]) and g.stock["粮食"] == 0 and g.stock["野果"] == 1, "mixed cost")
+	var offer = g.offer(9)
+	check(offer.size() == 2 and offer == g.offer(9), "stable choices")
+	check(not g.recruit(9, 7) and g.stock["粮食"] == 3, "reject forged choice")
+	check(g.recruit(9, offer[0]) and g.stock["粮食"] == 0 and g.stock["野果"] == 1, "mixed cost")
 	var kind = g.kinds[4]
 	g.move_unit(4, 0)
 	g.move_unit(kind, 1)
@@ -110,57 +113,58 @@ func test_recruit():
 	g.stock["野果"] = 8
 	g.stock["木材"] = 10
 	g.stock["石材"] = 4
-	g.upgrade(6)
-	check(g.offer(6).size() == 3, "banner level 2")
+	g.upgrade(9)
+	check(g.offer(9).size() == 3, "banner level 2")
 	g.stock["木材"] = 10
-	g.upgrade(6)
-	g.move_unit(3, 6)
-	offer = g.offer(6)
+	g.upgrade(9)
+	g.move_unit(3, 9)
+	offer = g.offer(9)
 	check(offer.size() == 4 and offer[-1] >= 4, "fox and tier 3")
-	g.recruit(6, offer[-1], true)
+	g.recruit(9, offer[-1], true)
 	check(g.kinds.size() == 6 and g.stock["野果"] == 3, "population counts workers and hand")
 	g.stock["粮食"] = 10
-	check(not g.recruit(6, 1) and g.stock["粮食"] == 10, "housing limit")
+	check(not g.recruit(9, 1) and g.stock["粮食"] == 10, "housing limit")
 	g.stock["灵力"] = 100
 	for i in 3:
 		g.unseal()
 	check(g.waiting.size() == 3 and g.kinds.size() == 6, "seals at full pop")
 	g.stock["木材"] = 10
-	g.build(7, "住房")
+	g.build(10, "住房")
 	check(g.kinds.size() == 8 and g.waiting.size() == 1, "fill beds")
-	g.move_unit(1, 7)
+	g.move_unit(1, 10)
 	check(g.kinds.size() == 9 and not g.waiting, "rabbit bonus")
 	g.move_unit(1, -1)
-	check(g.slots[7] == 1, "protect occupied beds")
-	g.upgrade(7)
+	check(g.slots[10] == 1, "protect occupied beds")
+	g.upgrade(10)
 	g.move_unit(1, -1)
 	check(g.pop_limit() == 10 and 1 in g.hand, "recall after upgrade")
-	check(not g.build(7, "仓库") and g.buildings[7] == "住房", "keep enough housing")
+	check(not g.build(10, "仓库") and g.buildings[10] == "住房", "keep enough housing")
 
 
 func run():
 	test_board()
 	test_recruit()
 	var ui = Main.new()
+	ui.game = Fixture.village()
 	root.add_child(ui)
 	await process_frame
 	drag(ui, ui.card(0).get_center(), ui.tile(0).get_center())
 	check(ui.game.slots[0] == 0, "drag")
 	mouse(ui, ui.tile(0).get_center(), true, MOUSE_BUTTON_RIGHT)
 	check(ui.game.hand.has(0), "recall")
-	ui.click(ui.tile(6).get_center())
+	ui.click(ui.tile(9).get_center())
 	ui.queue_redraw()
 	await process_frame
 	check(ui.choices == ["仓库", "住房", "招妖幡"], "village build menu")
 	ui.click(ui.choice_rect(ui.choices.find("招妖幡")).get_center())
-	check(ui.game.buildings[6] == "招妖幡", "build via board")
+	check(ui.game.buildings[9] == "招妖幡", "build via board")
 	ui.click(ui.card(ui.game.hand.find(1)).get_center())
 	ui.click(ui.tile(2).get_center())
 	ui.click(ui.row_summary(0).get_center())
 	check(ui.game.turns == 0, "summary does not activate a row")
 	ui.click(ui.END_TURN.get_center())
 	ui.click(ui.END_TURN.get_center())
-	ui.click(ui.tile(6).get_center())
+	ui.click(ui.tile(9).get_center())
 	ui.queue_redraw()
 	await process_frame
 	ui.click(ui.choice_rect(0).get_center())
@@ -170,7 +174,7 @@ func run():
 	var offered = ui.choices
 	ui.click(ui.BACK.get_center())
 	check(ui.game.stock["粮食"] == 8 and not ui.dialog, "free cancel")
-	ui.click(ui.tile(6).get_center())
+	ui.click(ui.tile(9).get_center())
 	ui.click(ui.choice_rect(0).get_center())
 	check(ui.choices == offered, "retained candidates")
 	ui.click(ui.choice_rect(0).get_center())
@@ -178,7 +182,7 @@ func run():
 	ui.game.stock["野果"] = 5
 	ui.game.stock["酒水"] = 2
 	ui.game.production.reserve["酒水"] = 1
-	ui.click(ui.tile(6).get_center())
+	ui.click(ui.tile(9).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("美酒招募")).get_center())
 	check(ui.choices.size() == 2 and ui.choices.min() >= 4, "wine attracts advanced candidates")
 	var advanced = ui.choices
@@ -186,7 +190,7 @@ func run():
 	check(ui.dialog == "spend", "wine reserve warning")
 	ui.click(ui.CANCEL.get_center())
 	check(ui.game.stock["酒水"] == 2 and ui.game.kinds.size() == 5, "cancel wine")
-	ui.click(ui.tile(6).get_center())
+	ui.click(ui.tile(9).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("美酒招募")).get_center())
 	check(ui.choices == advanced, "stable advanced candidates")
 	ui.click(ui.PAY.get_center())
@@ -203,9 +207,9 @@ func run():
 	)
 	ui.game.stock["木材"] = 10
 	ui.game.stock["石材"] = 1
-	ui.click(ui.tile(7).get_center())
+	ui.click(ui.tile(10).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("住房")).get_center())
-	ui.click(ui.tile(7).get_center())
+	ui.click(ui.tile(10).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("升级")).get_center())
 	check(ui.game.pop_limit() == 10, "upgrade via board")
 	for i in 4:
@@ -215,21 +219,23 @@ func run():
 	ui.click(ui.RESET.get_center())
 	ui.click(ui.CONFIRM.get_center())
 	check(ui.page == 0 and ui.game.kinds.size() == 4, "reset page")
-	ui.click(ui.tile(3).get_center())
-	check(ui.choices == ["伐木场", "果园", "稻田", "采石场", "采药棚"], "mountain choices")
-	ui.click(ui.choice_rect(1).get_center())
-	check(ui.game.buildings[3] == "果园", "orchard via menu")
+	ui.game = Fixture.village()
+	ui.click(ui.tile(6).get_center())
+	check(ui.choices == ["果园", "采药棚"], "mountain choices")
+	ui.click(ui.choice_rect(0).get_center())
+	check(ui.game.buildings[6] == "果园", "orchard via menu")
 	ui.game.move_unit(0, 0)
 	ui.game.end_turn()
-	ui.click(ui.tile(3).get_center())
+	ui.click(ui.tile(6).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("改建")).get_center())
 	ui.click(ui.choice_rect(ui.choices.find("采药棚")).get_center())
-	check(ui.game.buildings[3] == "采药棚" and ui.game.stock["木材"] == 1, "rebuild via menu")
+	check(ui.game.buildings[6] == "采药棚" and ui.game.stock["木材"] == 1, "rebuild via menu")
 	ui.click(ui.RESET.get_center())
 	ui.click(ui.CONFIRM.get_center())
+	ui.game = Fixture.village()
 	for i in 4:
 		ui.click(ui.card(ui.game.hand.find(i)).get_center())
-		ui.click(ui.tile([0, 2, 15, 16][i]).get_center())
+		ui.click(ui.tile([0, 2, 18, 19][i]).get_center())
 	check(ui.game.hand.is_empty(), "click to assign")
 	for i in 34:
 		var expected = ui.game.simulate().stock

@@ -27,7 +27,8 @@ func layout(g, i):
 	if g.tiers[i] < g.UPGRADE_COST.size():
 		buttons["升级"] = Rect2(1104, footer + 31, 218, 54)
 	buttons["移动建筑"] = Rect2(835, footer + 121, 154, 49)
-	buttons["改建"] = Rect2(1001, footer + 121, 154, 49)
+	if g.options_at(i).size() > 1:
+		buttons["改建"] = Rect2(1001, footer + 121, 154, 49)
 	buttons["拆除"] = Rect2(1167, footer + 121, 155, 49)
 	buttons["关闭"] = Rect2(1216, top + 31, 106, 46)
 	return buttons.keys()
@@ -54,6 +55,8 @@ func hint(g, i):
 			return "建成即生效。松鼠妖入驻可为每种物资再增加 5 仓容。"
 		"招妖幡":
 			return "粮食和野果可以混用。额外支付 %d 酒水，候选全部为进阶小妖。" % g.WINE
+	if i < g.MOUNTAIN_SIZE:
+		return "%s  ·  可建%s。拆除或搬迁后保留地形。" % [g.site_effect(i), "、".join(g.options_at(i))]
 	var plan = g.production.plans[i]
 	var detail = "按优先级生产"
 	if plan.paused:
@@ -71,7 +74,7 @@ func draw(ui):
 	var b = g.buildings[i]
 	var tier = g.tiers[i]
 	var bonus = g.worker_bonus(i)
-	var row = i / g.COLS
+	var row = g.row_of(i)
 	var full = tier == g.UPGRADE_COST.size()
 	var left = tier - 1 if full else tier
 	var right = left + 1
@@ -79,7 +82,7 @@ func draw(ui):
 	ui.box(Rect2(242, top, 1116, footer + 200 - top), "193b3d", 20, "977e53", 2)
 	ui.hut(315, top + 55, row, b)
 	ui.txt(375, top + 41, 374, "%s   ·   %d 级" % [b, tier + 1], 30, ui.GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
-	ui.txt(375, top + 79, 374, "%s  /  第 %d 格" % [g.ROWS[row][0], i % g.COLS + 1], 18, ui.MUTE)
+	ui.txt(375, top + 79, 374, g.site_label(i), 18, ui.MUTE)
 	var resident = "暂无住户" if b in g.HELPERS else "等待小妖入驻"
 	if g.slots[i] >= 0:
 		var kind = g.kinds[g.slots[i]]
@@ -91,14 +94,16 @@ func draw(ui):
 	ui.txt(493, top + 132, 360, "上一级  ·  2 级" if full else "当前  ·  %d 级" % (left + 1), 18, ui.MUTE)
 	ui.txt(927, top + 132, 376, "当前  ·  已满级" if full else "升级后  ·  %d 级" % (right + 1), 18, JADE)
 	var keys = Recipes.BUILDINGS.get(b, [b])
+	var total = bonus + g.site_bonus(i)
+	var extra = " + 1灵草" if g.extra_product(i) else ""
 	for j in keys.size():
 		var key = keys[j]
 		var y = top + 176 + j * 48
 		ui.box(Rect2(278, y - 22, 1044, 44), DARK, 7)
 		ui.txt(297, y, 170, key, 19, ui.PAPER, HORIZONTAL_ALIGNMENT_LEFT, true)
-		ui.txt(493, y, 365, effect(g, b, key, left, bonus), 18, ui.MUTE if full else ui.PAPER)
+		ui.txt(493, y, 365, effect(g, b, key, left, total) + extra, 18, ui.MUTE if full else ui.PAPER)
 		ui.mid(865, y, 42, "→", 21, ui.GOLD)
-		ui.txt(927, y, 376, effect(g, b, key, right, bonus), 18, JADE)
+		ui.txt(927, y, 376, effect(g, b, key, right, total) + extra, 18, JADE)
 	ui.txt(280, footer + 29, 800, hint(g, i), 17, ui.MUTE)
 	if full:
 		ui.txt(280, footer + 69, 750, "已达三级", 21, ui.GOLD)
@@ -141,7 +146,7 @@ func draw_demolition(ui):
 	ui.box(Rect2(442, 262, 716, 306), "193b3d", 20, "977e53", 2)
 	ui.mid(460, 315, 680, "拆除 %d 级%s？" % [g.tiers[i] + 1, g.buildings[i]], 29, ui.GOLD, true)
 	ui.mid(460, 368, 680, refund + "  ·  实际投入的 50%，逐项向下取整", 19, ui.PAPER)
-	var detail = "清空本格及其设置。"
+	var detail = "清空本格及其设置。" if i >= g.MOUNTAIN_SIZE else "保留%s，清除建筑及设置。" % g.terrain[i]
 	if g.slots[i] >= 0:
 		detail += "%s 将回到手牌。" % g.YAO[g.kinds[g.slots[i]]]
 	ui.mid(460, 424, 680, preview.error if preview.error else detail, 20, WARN if preview.error else ui.MUTE)

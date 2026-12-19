@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Fixture = preload("res://tests/fixture.gd")
 const Village = preload("res://game/village.gd")
 const Main = preload("res://ui/main.gd")
 const Management = preload("res://ui/management.gd")
@@ -38,9 +39,11 @@ func test_production():
 		for b in Village.OPTIONS[row]:
 			if b not in Village.Recipes.BUILDINGS:
 				continue
-			var g = Village.new()
-			var i = row * g.COLS + 3
+			var g = Fixture.village()
+			var i = g.row_start(row) + 3
 			supply(g)
+			if row == 0:
+				g.terrain[i] = Fixture.normal_site(b)
 			check(g.build(i, b), b + " build")
 			g.move_unit(1 if b == "伐木场" else 0, i)
 
@@ -80,63 +83,63 @@ func test_production():
 
 
 func test_safeguards():
-	var g = Village.new()
-	check(not g.demolish(-1) and not g.upgrade(20) and not g.demolish(4), "invalid plots")
-	check(g.demolition_preview(16).refund.is_empty(), "free starting altar")
+	var g = Fixture.village()
+	check(not g.demolish(-1) and not g.upgrade(23) and not g.demolish(4), "invalid plots")
+	check(g.demolition_preview(19).refund.is_empty(), "free starting altar")
 	supply(g)
-	g.upgrade(16)
-	g.move_unit(3, 16)
-	g.production.pin(16, "单份供奉")
-	g.production.plans[16].paused = true
-	check(g.demolition_preview(16).refund == {"木材": 2}, "only actual spend")
+	g.upgrade(19)
+	g.move_unit(3, 19)
+	g.production.pin(19, "单份供奉")
+	g.production.plans[19].paused = true
+	check(g.demolition_preview(19).refund == {"木材": 2}, "only actual spend")
 	g.stock["木材"] = 9
-	check(not g.demolish(16) and g.stock["木材"] == 9, "no refund overflow")
-	check(g.slots[16] == 3 and g.production.plans[16].paused, "rollback occupant and plan")
-	check(g.build(17, "祭坛"), "second altar")
-	check(g.move_building(16, 17), "swap altars")
-	check(g.demolition_preview(16).refund == {"木材": 1, "石材": 1}, "swap investments")
-	check(g.production.plans[17].paused and g.tiers[17] == 1, "swap settings")
-	check(g.demolish(17) and g.hand.count(3) == 1, "worker returned")
-	check(not g.demolish(17) and g.stock["木材"] == 8, "no double refund")
-	check(g.build(17, "祭坛") and not g.production.plans[17].paused, "fresh plan on reuse")
+	check(not g.demolish(19) and g.stock["木材"] == 9, "no refund overflow")
+	check(g.slots[19] == 3 and g.production.plans[19].paused, "rollback occupant and plan")
+	check(g.build(20, "祭坛"), "second altar")
+	check(g.move_building(19, 20), "swap altars")
+	check(g.demolition_preview(19).refund == {"木材": 1, "石材": 1}, "swap investments")
+	check(g.production.plans[20].paused and g.tiers[20] == 1, "swap settings")
+	check(g.demolish(20) and g.hand.count(3) == 1, "worker returned")
+	check(not g.demolish(20) and g.stock["木材"] == 8, "no double refund")
+	check(g.build(20, "祭坛") and not g.production.plans[20].paused, "fresh plan on reuse")
 
-	g = Village.new()
-	check(g.build(6, "仓库"), "warehouse setup")
+	g = Fixture.village()
+	check(g.build(9, "仓库"), "warehouse setup")
 	g.stock["木材"] = 10
 	g.stock["野果"] = 11
-	check(not g.demolish(6) and not g.build(6, "招妖幡"), "reject capacity loss")
-	check(g.stock["木材"] == 10 and g.buildings[6] == "仓库", "no rebuild charge")
+	check(not g.demolish(9) and not g.build(9, "招妖幡"), "reject capacity loss")
+	check(g.stock["木材"] == 10 and g.buildings[9] == "仓库", "no rebuild charge")
 	g.stock["野果"] = 10
-	check(not g.demolish(6), "count warehouse refund against reduced capacity")
+	check(not g.demolish(9), "count warehouse refund against reduced capacity")
 	g.stock["木材"] = 9
-	check(g.demolish(6) and g.stock["木材"] == 10 and g.store_limit() == 10, "exact fit")
-	g.build(6, "住房")
-	g.move_unit(1, 6)
+	check(g.demolish(9) and g.stock["木材"] == 10 and g.store_limit() == 10, "exact fit")
+	g.build(9, "住房")
+	g.move_unit(1, 9)
 	g.stock["灵力"] = 100
 	for j in 3:
 		g.unseal()
-	check(g.kinds.size() == 7 and not g.demolish(6), "protect occupied beds")
-	check(g.buildings[6] == "住房" and g.slots[6] == 1 and 1 not in g.hand, "failed recall")
-	g.build(7, "住房")
-	check(g.demolish(6) and 1 in g.hand, "safe after expanding")
+	check(g.kinds.size() == 7 and not g.demolish(9), "protect occupied beds")
+	check(g.buildings[9] == "住房" and g.slots[9] == 1 and 1 not in g.hand, "failed recall")
+	g.build(10, "住房")
+	check(g.demolish(9) and 1 in g.hand, "safe after expanding")
 	g.unseal()
 	g.unseal()
-	check(g.won() and not g.demolish(7) and not g.upgrade(7), "won lock")
+	check(g.won() and not g.demolish(10) and not g.upgrade(10), "won lock")
 
-	g = Village.new()
-	g.move_unit(2, 10)
-	g.production.pin(10, "炊饭")
-	g.production.plans[10].limit = 7
+	g = Fixture.village()
+	g.move_unit(2, 13)
+	g.production.pin(13, "炊饭")
+	g.production.plans[13].limit = 7
 	for j in 2:
 		supply(g)
-		g.upgrade(10)
+		g.upgrade(13)
 	g.stock["粮食"] = 2
 	g.production.reserve["粮食"] = 1
 	check(not g.simulate().possible, "max tier respects reserves")
 	g.stock["粮食"] = 3
-	g.production.plans[10].limit = 6
+	g.production.plans[13].limit = 6
 	check(not g.simulate().possible, "upgraded full batch respects target")
-	g.production.plans[10].limit = 7
+	g.production.plans[13].limit = 7
 	g.end_turn()
 	check(g.stock["粮食"] == 1 and g.stock["熟食"] == 7, "reduced inputs with reserve")
 
@@ -154,10 +157,15 @@ func open(ui, i):
 
 
 func test_board(ui, row, b):
-	ui.game = Village.new()
+	ui.game = Fixture.village()
 	var g = ui.game
-	var i = row * g.COLS + 3
+	var i = g.row_start(row) + 3
 	var dest = i + 1
+	if row == 0:
+		g.terrain[i] = Fixture.normal_site(b)
+		g.terrain[dest] = {
+			"伐木场": "原始森林", "采石场": "矿山", "果园": "花谷", "稻田": "河谷", "采药棚": "河谷"
+		}[b]
 	supply(g)
 	ui.click(ui.tile(i).get_center())
 	choose(ui, b)
@@ -203,8 +211,12 @@ func test_board(ui, row, b):
 		g.production.plans[dest].paused = true
 	supply(g)
 	open(ui, dest)
+	var options = g.options_at(dest)
+	if options.size() == 1:
+		check("改建" not in ui.choices and not g.build(dest, "果园"), "single-use terrain")
+		ui.dismiss()
+		return
 	choose(ui, "改建")
-	var options = g.OPTIONS[row]
 	var other = options[(options.find(b) + 1) % options.size()]
 	choose(ui, other)
 	check(g.buildings[dest] == other and g.slots[dest] == 0 and not g.tiers[dest], b + " rebuild")
@@ -217,11 +229,12 @@ func run():
 	test_production()
 	test_safeguards()
 	var ui = Main.new()
+	ui.game = Fixture.village()
 	root.add_child(ui)
 	for row in Village.OPTIONS.size():
 		for b in Village.OPTIONS[row]:
 			await test_board(ui, row, b)
-	ui.game = Village.new()
+	ui.game = Fixture.village()
 	var g = ui.game
 	supply(g)
 	g.production.reserve["石材"] = 5

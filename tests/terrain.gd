@@ -1,0 +1,196 @@
+extends SceneTree
+
+const Village = preload("res://game/village.gd")
+const Main = preload("res://ui/main.gd")
+const Fixture = preload("res://tests/fixture.gd")
+
+var failures = 0
+var checks = 0
+
+
+func check(ok, label):
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error(label)
+
+
+func _initialize():
+	call_deferred("run")
+
+
+func test_maps():
+	var seen = {}
+	var missing = {"果园": 0, "稻田": 0, "采药棚": 0}
+	var starts = {}
+	var played_without = {"果园": 0, "稻田": 0, "灵草": 0}
+	for n in 1000:
+		var g = Village.new(n)
+		check(g.terrain.size() == 8 and g.buildings.size() == 23, "plot count")
+		check(g.terrain == Village.new(n).terrain, "reproducible seed")
+		check("松树林" in g.terrain and "岩石群" in g.terrain, "wood and stone")
+		check("野果丛" in g.terrain or "肥沃土地" in g.terrain, "food")
+		var special = 0
+		var available = []
+		var extra_herbs = false
+		for i in 8:
+			var land = g.terrain[i]
+			seen[land] = true
+			extra_herbs = extra_herbs or g.extra_product(i) == "灵草"
+			special += int(land in g.Terrain.SPECIAL)
+			available.append_array(g.options_at(i))
+			check(not g.buildings[i] or g.buildings[i] in g.options_at(i), "valid starter")
+		check(special == 2, "two special plots")
+		var food = "稻田" if "稻田" in g.buildings else "果园"
+		check(g.buildings.count(food) == 1 and g.buildings.count("伐木场") == 1, "starter economy")
+		check(g.buildings.count("") == 18, "five prebuilt")
+		starts[g.buildings.find("伐木场")] = true
+		for b in missing:
+			if b not in available:
+				missing[b] += 1
+		if n >= 100:
+			continue
+		for b in ["果园", "稻田"]:
+			if b not in available:
+				played_without[b] += 1
+		if "采药棚" not in available and not extra_herbs:
+			played_without["灵草"] += 1
+		# 不注入资源或改动地形。初期用厨房做饭，木材耗尽就转去伐木。
+		g.move_unit(1, g.buildings.find(food))
+		g.move_unit(2, g.buildings.find("贡品坊"))
+		g.move_unit(3, g.buildings.find("祭坛"))
+		for t in 60:
+			g.move_unit(0, g.buildings.find("厨房" if g.stock["木材"] > 0 else "伐木场"))
+			var preview = g.simulate()
+			check(g.end_turn() and g.stock == preview.stock, "turn %d seed %d" % [t, n])
+			if g.stock["灵力"] >= Village.COSTS[g.level]:
+				g.unseal()
+			if g.won():
+				break
+		check(g.won(), "win seed %d" % n)
+	check(seen.size() == 13 and starts.size() == 8, "diverse terrain and starting positions")
+	for b in missing:
+		check(missing[b] > 0, "optional " + b)
+	for source in played_without:
+		check(played_without[source] > 0, "playthrough without " + source)
+	print("Playthroughs without each source: ", played_without)
+	print("1000 maps, 100 playthroughs. Missing sources across all maps: ", missing)
+
+
+func test_rules():
+	var expected = {
+		"松树林": [["伐木场"], 0], "岩石群": [["采石场"], 0], "野果丛": [["果园"], 0],
+		"肥沃土地": [["稻田"], 0], "灵草丛": [["采药棚"], 0], "竹林": [["伐木场"], 1],
+		"百年古树": [["伐木场"], 2], "灵桃林": [["果园"], 1], "矿山": [["采石场"], 2],
+		"河谷": [["稻田", "采药棚"], 1], "花谷": [["果园", "采药棚"], 1],
+		"沃野": [["稻田"], 2], "原始森林": [["伐木场", "果园"], 1]
+	}
+	for name in expected:
+		for b in Village.OPTIONS[0]:
+			var g = Fixture.village()
+			g.terrain[7] = name
+			var ok = b in expected[name][0]
+			check(g.build(7, b) == ok, name + " permits " + b)
+			if not ok:
+				check(g.stock["木材"] == 3 and not g.buildings[7], "incompatible construction is free")
+				continue
+			check(not g.simulate().possible, "unstaffed terrain has no yield")
+			g.move_unit(3, 7)
+			var recipe = g.Recipes.BOOK[g.production.plans[7].order[0]]
+			var result = g.simulate()
+			var amount = recipe.levels[0] + expected[name][1]
+			check(result.outputs[0][recipe.product] == amount, name + " primary")
+			var herb = 1 if name in ["百年古树", "灵桃林"] else 0
+			if recipe.product != "灵草":
+				check(result.stock["灵草"] == herb, name + " extra")
+			check(g.end_turn() and result.stock == g.stock, "preview matches harvest")
+			var terrain = g.terrain.duplicate()
+			check(g.demolish(7) and g.terrain == terrain, "demolition preserves land")
+			g.stock["木材"] = 3
+			check(g.build(7, b) and not g.production.plans[7].paused, "redevelop land")
+
+
+func test_moves():
+	var g = Fixture.village()
+	g.terrain[5] = "百年古树"
+	g.stock["木材"] = 5
+	g.stock["石材"] = 1
+	g.move_unit(0, 0)
+	g.production.pin(0, "伐木")
+	check(g.upgrade(0), "upgrade")
+	check(not g.move_building(0, 3) and not g.move_building(0, 8), "wrong site and region")
+	check(g.move_building(0, 5), "move to ancient tree")
+	check(g.slots[5] == 0 and g.production.plans[5].fixed == "伐木", "worker and policy follow")
+	check(g.simulate().stock["木材"] == 7 and g.simulate().stock["灵草"] == 1, "stack bonuses")
+	check(g.demolition_preview(5).refund == {"木材": 2}, "investment follows")
+	g.stock["灵草"] = 10
+	check(g.simulate().stock["木材"] == 7 and g.simulate().stock["灵草"] == 10, "extra full")
+	g.stock["灵草"] = 1
+	g.production.targets["灵草"] = 1
+	check(g.simulate().stock["灵草"] == 1 and g.simulate().details[5].extra == "", "extra target")
+	g.production.targets["灵草"] = 0
+	g.stock["木材"] = 10
+	check(not g.simulate().possible, "no extra when main is full")
+	g.stock["木材"] = 9
+	check(g.simulate().stock["木材"] == 10 and g.simulate().stock["灵草"] == 2, "partial main")
+	g.stock["木材"] = 0
+	g.production.plans[5].paused = true
+	check(not g.simulate().possible, "no extra when paused")
+	g.production.plans[5].paused = false
+	check(g.move_building(5, 0) and g.simulate().stock["木材"] == 5, "bonus stays on land")
+
+	g = Fixture.village()
+	check(g.build(6, "采药棚"), "develop flower valley")
+	g.move_unit(1, 6)
+	check(not g.move_building(1, 6), "reverse swap would put herbs in wild fruit")
+	check(g.slots[6] == 1 and g.buildings[1] == "果园", "failed swap atomic")
+	g.stock["木材"] = 6
+	g.terrain[7] = "花谷"
+	check(g.build(7, "果园") and g.move_building(6, 7), "compatible swap")
+	check(g.buildings[7] == "采药棚" and g.slots[7] == 1, "transferred herb post")
+	check(not g.build(7, "稻田") and g.stock["木材"] == 3, "incompatible conversion")
+	check(g.build(7, "果园") and g.slots[7] == 1, "compatible conversion")
+
+
+func test_board():
+	var ui = Main.new()
+	root.add_child(ui)
+	ui.game = Fixture.village()
+	var g = ui.game
+	for i in g.BOARD_SIZE:
+		var tile = ui.tile(i)
+		check(tile.position.y > 105 and tile.end.y <= 650, "within board")
+		for j in i:
+			check(not tile.intersects(ui.tile(j)), "no overlapping slots")
+	ui.click(ui.tile(7).get_center())
+	check(ui.choices == ["稻田", "采药棚"], "river valley menu")
+	ui.click(ui.choice_rect(0).get_center())
+	ui.click(ui.card(1).get_center())
+	ui.click(ui.tile(7).get_center())
+	check(g.simulate().stock["粮食"] == 5, "rabbit and valley")
+	ui.click(ui.tile(7).position + Vector2(120, 78))
+	check(ui.dialog == "manage" and "改建" in ui.choices, "occupied tile footer")
+	ui.click(ui.choice_rect(ui.choices.find("移动建筑")).get_center())
+	ui.click(ui.tile(3).get_center())
+	check(ui.moving == 7 and g.slots[7] == 1, "invalid destination")
+	ui.click(ui.tile(2).get_center())
+	check(ui.moving == -1 and g.slots[2] == 1, "compatible destination")
+	ui.click(ui.tile(2).position + Vector2(120, 78))
+	check("改建" not in ui.choices, "single building type")
+	ui.dismiss()
+	ui.click(ui.RESET.get_center())
+	ui.click(ui.CANCEL.get_center())
+	check(g == ui.game, "cancel reset")
+	ui.click(ui.RESET.get_center())
+	ui.click(ui.CONFIRM.get_center())
+	check(g != ui.game and ui.game.terrain.size() == 8, "generate new map")
+	ui.queue_free()
+
+
+func run():
+	test_maps()
+	test_rules()
+	test_moves()
+	test_board()
+	print("Terrain checks: %d, failures: %d" % [checks, failures])
+	quit(failures)

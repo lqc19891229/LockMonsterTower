@@ -80,7 +80,7 @@ func inventory(ui):
 func workshop(ui):
 	var g = ui.game
 	var i = ui.plot
-	var row = i / g.COLS
+	var row = g.row_of(i)
 	var prod = g.production
 	var plan = prod.plans[i]
 	var simulation = g.simulate()
@@ -92,7 +92,7 @@ func workshop(ui):
 		257,
 		127,
 		555,
-		"%s · %d 级   /   %s · 第 %d 格" % [b, g.tiers[i] + 1, g.ROWS[row][0], i % g.COLS + 1],
+		"%s · %d 级   /   %s" % [b, g.tiers[i] + 1, g.site_label(i)],
 		30,
 		GOLD,
 		HORIZONTAL_ALIGNMENT_LEFT,
@@ -118,7 +118,8 @@ func workshop(ui):
 	ui.box(Rect2(248, 195, 1104, 60), DARK, 10)
 	var product = Recipes.BOOK[plan.order[0]].product
 	ui.txt(270, 225, 510, "全村库存  ·  %s    %d → %d" % [product, g.stock[product], simulation.stock[product]], 19, JADE)
-	ui.txt(800, 225, 520, "后山  →  工坊  →  贡品坊  →  祭坛", 18, MUTE)
+	var context = g.site_effect(i) if row == 0 else "后山  →  工坊  →  贡品坊  →  祭坛"
+	ui.txt(800, 225, 520, context, 18, MUTE)
 	ui.txt(255, 276, 1068, "从上往下选第一条可用配方，每次只做一批。点「指定」只做这一条，再点恢复自动。", 18, CREAM)
 	for j in plan.order.size():
 		var key = plan.order[j]
@@ -129,10 +130,13 @@ func workshop(ui):
 		)
 		ui.mid(251, y, 53, str(j + 1), 19, GOLD, true)
 		ui.txt(305, y, 96, key, 19, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
-		ui.txt(404, y, 288, Recipes.label(key, g.tiers[i], bonus), 17, CREAM)
+		var formula = Recipes.label(key, g.tiers[i], bonus + g.site_bonus(i))
+		if g.extra_product(i):
+			formula += " + 1灵草"
+		ui.txt(404, y, 288, formula, 17, CREAM)
 		var state = step.reasons[key]
 		if used:
-			state = "本次 +%d" % step.amount
+			state = "本次 +%d" % step.amount + (" / 草+1" if step.extra else "")
 		elif not state:
 			state = step.status if step.status else "备用"
 		ui.mid(695, y, 143, state, 17, JADE if used else MUTE)
