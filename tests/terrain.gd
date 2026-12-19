@@ -139,15 +139,16 @@ func test_moves():
 	check(g.simulate().outputs[0]["木材"] == 7 and g.simulate().stock["灵草"] == 1, "stack bonuses")
 	check(g.demolition_preview(5).refund == {"木材": 2}, "investment follows")
 	g.stock["灵草"] = 10
-	check(g.simulate().outputs[0]["木材"] == 7 and g.simulate().stock["灵草"] == 10, "extra full")
+	check(g.simulate().outputs[0]["木材"] == 7 and g.simulate().stock["灵草"] == 11, "extra has no cap")
 	g.stock["灵草"] = 1
 	g.production.targets["灵草"] = 1
 	check(g.simulate().stock["灵草"] == 1 and g.simulate().details[5].extra == "", "extra target")
 	g.production.targets["灵草"] = 0
+	g.production.targets["木材"] = 10
 	g.stock["木材"] = 10
-	check(not g.simulate().possible, "no extra when main is full")
+	check(not g.simulate().possible, "no extra when main at target")
 	g.stock["木材"] = 9
-	check(g.simulate().stock["木材"] == 9 and g.simulate().stock["灵草"] == 2, "partial main")
+	check(g.simulate().stock["木材"] == 15 and g.simulate().stock["灵草"] == 2, "full harvest over target")
 	g.stock["木材"] = 0
 	g.production.plans[5].paused = true
 	check(not g.simulate().possible, "no extra when paused")

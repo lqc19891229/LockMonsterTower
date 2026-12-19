@@ -194,8 +194,8 @@ func pick(index):
 				"拆除":
 					show_panel("demolish", plot)
 					return
-				"生产配方", "保留量与目标":
-					show_panel("production" if action == "生产配方" else "inventory", plot)
+				"生产配方":
+					show_panel("production", plot)
 					return
 				"升级":
 					spend(Village.UPGRADE_COST[game.tiers[plot]], game.upgrade.bind(plot))
@@ -324,20 +324,16 @@ func _draw():
 	line(0, 105, 1600, 105, "44615a")
 	txt(35, 35, 275, "大王，等我！", 37, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
 	box(INVENTORY, "43655a" if hovered(INVENTORY) else "244b49", 7, "537a6a")
-	mid(36, 81, 226, "全村仓库  ·  口粮与篝火  ›", 16, PAPER)
+	mid(36, 81, 226, "全村库存  ·  口粮与篝火  ›", 16, PAPER)
 	var preview = game.simulate()
-	var limit = game.store_limit()
 	for k in Village.RESOURCES.size():
 		var key = Village.RESOURCES[k]
 		var x = 280 + (k % 5) * 220
 		var y = 29 + (k / 5) * 48
-		var capped = key != "灵力"
-		var full = capped and game.stock[key] >= limit
-		box(Rect2(x, y - 21, 212, 42), "102c30", 10, GOLD if full else "385753")
+		box(Rect2(x, y - 21, 212, 42), "102c30", 10, "385753")
 		symbol(x + 22, y, key)
 		txt(x + 44, y, 44, key, 18, MUTE)
-		var value = str(game.stock[key]) + ("/%d" % limit if capped else "")
-		txt(x + 88, y, 64, value, 20, GOLD if full else PAPER, HORIZONTAL_ALIGNMENT_RIGHT, true)
+		txt(x + 88, y, 64, game.stock[key], 20, PAPER, HORIZONTAL_ALIGNMENT_RIGHT, true)
 		var change = preview.delta[key]
 		if change and not game.won():
 			var tint = "90e0bc" if change > 0 else "ffb187"
@@ -503,7 +499,7 @@ func draw_row(row, preview):
 				mid(x, y + 48, 185, "移到这里", 19, GOLD)
 			elif focus or first_plot:
 				mid(x, y + 21, 185, "＋", 26, GOLD if focus else "76968b")
-				mid(x, y + 49, 185, ["建设采集点", "建设村落", "厨房 / 酿酒坊", "贡品坊 / 祭坛"][row], 18, MUTE)
+				mid(x, y + 49, 185, ["建设采集点", "住房 / 招妖幡", "厨房 / 酿酒坊", "贡品坊 / 祭坛"][row], 18, MUTE)
 				var price = "%d 木材" % Village.BUILD_COST + (" 起" if row == 3 else "")
 				mid(x, y + 76, 185, price, 16, GOLD if game.stock["木材"] >= Village.BUILD_COST else MUTE)
 			else:

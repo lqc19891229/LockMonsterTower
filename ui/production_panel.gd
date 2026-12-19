@@ -54,10 +54,10 @@ func inventory(ui):
 	var g = ui.game
 	var prod = g.production
 	var simulation = g.simulate()
-	ui.txt(257, 116, 650, "全村仓库  /  生产管理", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
+	ui.txt(257, 116, 650, "全村库存  /  生产管理", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
 	button(ui, Rect2(1076, 94, 266, 44), "口粮与篝火  ›", ["upkeep"], true)
-	ui.txt(257, 156, 1090, "保留量限制配方用料，口粮与篝火可动用储备。全村生产目标设为 0 表示不限。", 19, MUTE)
-	for col in [["物资", 257], ["库存 / 仓容", 407], ["预计结余", 565], ["最低保留量", 798], ["全村生产目标", 1135]]:
+	ui.txt(257, 156, 1090, "库存无上限。开工前达到目标就暂停，最后一批可超过目标。0 表示不限。", 19, MUTE)
+	for col in [["物资", 257], ["当前库存", 407], ["预计结余", 565], ["最低保留量", 798], ["全村生产目标", 1135]]:
 		ui.txt(col[1], 193, 195, col[0], 17, GOLD)
 	for j in g.RESOURCES.size():
 		var key = g.RESOURCES[j]
@@ -65,19 +65,12 @@ func inventory(ui):
 		ui.box(Rect2(244, y - 22, 1112, 44), DARK, 9)
 		ui.symbol(275, y, key)
 		ui.txt(306, y, 90, key, 21, CREAM, HORIZONTAL_ALIGNMENT_LEFT, true)
-		ui.txt(
-			412,
-			y,
-			145,
-			"%d / " % g.stock[key] + ("不限" if key == "灵力" else str(g.store_limit())),
-			18,
-			CREAM
-		)
+		ui.mid(407, y, 87, g.stock[key], 20, CREAM)
 		ui.mid(567, y, 87, simulation.stock[key], 20, JADE)
 		stepper(ui, 712, y, prod.reserve[key], "reserve", key)
 		stepper(ui, 1060, y, prod.targets[key], "target", key)
 	ui.txt(257, 663, 1090, "全村净变化    " + simulation.label, 19, JADE)
-	ui.txt(257, 701, 1090, "预计结余已扣除口粮和篝火用木。顺序为后山 → 工坊 → 贡品坊 → 祭坛 → 全村消耗。", 17, MUTE)
+	ui.txt(257, 701, 1090, "保留量限制配方用料，口粮与篝火可动用储备。预计结余已扣除全村消耗。", 17, MUTE)
 
 
 func upkeep(ui):
@@ -87,7 +80,7 @@ func upkeep(ui):
 	var n = forecast.needs
 	var warn = "ff9979"
 	ui.txt(257, 116, 650, "村落  /  口粮与篝火", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
-	button(ui, Rect2(1100, 94, 242, 44), "全村仓库  ›", ["inventory"])
+	button(ui, Rect2(1100, 94, 242, 44), "全村库存  ›", ["inventory"])
 	ui.txt(257, 162, 1090, "每只在岗和手牌小妖每回合吃 1 份，村口等候者不计。生产完成后按从左到右的顺序开饭。", 18, MUTE)
 	for j in prod.FOODS.size():
 		var key = prod.FOODS[j]
@@ -110,7 +103,7 @@ func upkeep(ui):
 		fire = "篝火  %d / %d 木" % [n.fuel, n.due]
 	ui.txt(610, 453, 300, food, 20, warn if forecast.possible and n.fed < n.need else JADE)
 	ui.txt(987, 453, 320, fire, 20, warn if forecast.possible and n.fuel < n.due else JADE)
-	var rule = "平时烧 1 木，每 %d 回合寒潮烧 2 木。口粮与篝火可动用仓库保留量。" % prod.COLD_INTERVAL
+	var rule = "平时烧 1 木，每 %d 回合寒潮烧 2 木。口粮与篝火可动用保留量。" % prod.COLD_INTERVAL
 	if "伐木场" not in g.buildings:
 		rule = "没有伐木场，篝火会留出 3 木供重建。可暂停厨房，召回一只小妖应急拾木。"
 	ui.txt(269, 506, 1055, rule, 18, MUTE)
@@ -212,8 +205,8 @@ func workshop(ui):
 			button(ui, Rect2(1225, y - 20, 102, 40), "下移", ["shift", key, 1])
 	ui.txt(256, 646, 235, "本建筑目标 · " + product, 19, GOLD)
 	stepper(ui, 469, 646, plan.limit, "limit", product)
-	ui.txt(754, 646, 325, "参照全村库存，0 为不限", 16, MUTE)
-	button(ui, Rect2(1108, 625, 225, 42), "全村仓库", ["inventory"])
+	ui.txt(754, 646, 325, "开工前达标即停，0 为不限", 16, MUTE)
+	button(ui, Rect2(1108, 625, 225, 42), "全村库存", ["inventory"])
 	ui.box(Rect2(248, 677, 1104, 43), DARK, 8)
 	ui.txt(
 		268,

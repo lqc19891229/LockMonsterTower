@@ -101,8 +101,8 @@ func test_safeguards():
 	g.production.plans[19].paused = true
 	check(g.demolition_preview(19).refund == {"木材": 2}, "only actual spend")
 	g.stock["木材"] = 9
-	check(not g.demolish(19) and g.stock["木材"] == 9, "no refund overflow")
-	check(g.slots[19] == 3 and g.production.plans[19].paused, "rollback occupant and plan")
+	check(not g.demolition_preview(19).error and g.stock["木材"] == 9, "refund preview is pure")
+	check(g.slots[19] == 3 and g.production.plans[19].paused, "preview preserves occupant and plan")
 	check(g.build(20, "祭坛"), "second altar")
 	check(g.move_building(19, 20), "swap altars")
 	check(g.demolition_preview(19).refund == {"木材": 1, "石材": 1}, "swap investments")
@@ -112,15 +112,11 @@ func test_safeguards():
 	check(g.build(20, "祭坛") and not g.production.plans[20].paused, "fresh plan on reuse")
 
 	g = Fixture.village()
-	check(g.build(9, "仓库"), "warehouse setup")
-	g.stock["木材"] = 10
-	g.stock["野果"] = 11
-	check(not g.demolish(9) and not g.build(9, "招妖幡"), "reject capacity loss")
-	check(g.stock["木材"] == 10 and g.buildings[9] == "仓库", "no rebuild charge")
-	g.stock["野果"] = 10
-	check(not g.demolish(9), "count warehouse refund against reduced capacity")
-	g.stock["木材"] = 9
-	check(g.demolish(9) and g.stock["木材"] == 10 and g.store_limit() == 10, "exact fit")
+	check(g.build(9, "招妖幡"), "banner setup")
+	g.stock["木材"] = 1000
+	g.stock["野果"] = 111
+	check(g.build(9, "住房") and g.stock["木材"] == 997, "convert with large inventory")
+	check(g.demolish(9) and g.stock["木材"] == 998 and g.stock["野果"] == 111, "refund above old limits")
 	g.build(9, "住房")
 	g.move_unit(1, 9)
 	g.stock["灵力"] = 100
@@ -146,7 +142,7 @@ func test_safeguards():
 	check(not g.simulate().possible, "max tier respects reserves")
 	g.stock["粮食"] = 3
 	g.production.plans[13].limit = 6
-	check(not g.simulate().possible, "upgraded full batch respects target")
+	check(g.simulate().details[13].amount == 7, "upgraded batch may exceed target")
 	g.production.plans[13].limit = 7
 	g.end_turn()
 	check(g.stock["粮食"] == 1 and g.stock["熟食"] == 3, "reduced inputs with reserve, then four meals")

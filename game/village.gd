@@ -8,20 +8,18 @@ const BUILD_COST = 3
 const ALTAR_STONE = 2
 const UPGRADE_COST = [{"木材": 5, "石材": 1}, {"木材": 8, "石材": 2}]
 const WINE = 2
-const BASE_CAP = 10
 const BASE_POP = 6
 const FOOD = 5
 const RESOURCES = ["木材", "石材", "野果", "粮食", "灵草", "熟食", "酒水", "贡品", "灵力"]
 const ROWS = [["后山", "采集"], ["村落", "保障"], ["工坊", "加工"], ["灵境", "供奉"]]
 const OPTIONS = [
 	["伐木场", "果园", "稻田", "采石场", "采药棚"],
-	["仓库", "住房", "招妖幡"],
+	["住房", "招妖幡"],
 	["厨房", "酿酒坊"],
 	["贡品坊", "祭坛"]
 ]
 const Recipes = preload("res://data/recipes.gd")
 const Production = preload("res://game/production.gd")
-const STORE = [10, 20, 40]
 const BEDS = [2, 4, 6]
 const PICKS = [2, 3, 3]
 const SEALS = ["醒神", "开眼", "通灵", "显圣", "破塔"]
@@ -30,8 +28,8 @@ const VOICE = ["塔底传来微弱的鼾声……", "小的们，本王醒啦！
 const YAO = ["野猪妖", "兔子精", "狸猫妖", "狐狸精", "黑熊精", "松鼠妖", "小鼠精", "白蛇精"]
 const FUR = ["bd795b", "f5e4ce", "bb7f49", "ec7945", "765347", "d4914c", "93abb8", "85cca0"]
 const JOB = ["伐木场", "稻田", "酿酒坊", "祭坛", "采石场", "果园", "厨房", "采药棚"]
-const HELPERS = {"仓库": 5, "住房": 1, "招妖幡": 3}
-const BONUS = {"仓库": 5, "住房": 1, "招妖幡": 1}
+const HELPERS = {"住房": 1, "招妖幡": 3}
+const BONUS = {"住房": 1, "招妖幡": 1}
 const OPENING = {13: "厨房", 18: "贡品坊", 19: "祭坛"}
 
 var terrain = []
@@ -155,36 +153,22 @@ func worker_bonus(i):
 	return BONUS[b] if HELPERS[b] == kind else 0
 
 
-func capacity(b, excluded = -1):
-	var total = BASE_POP if b == "住房" else BASE_CAP
+func pop_limit(excluded = -1):
+	var total = BASE_POP
 	for i in buildings.size():
-		if i != excluded and buildings[i] == b:
-			total += (BEDS if b == "住房" else STORE)[tiers[i]] + worker_bonus(i)
+		if i != excluded and buildings[i] == "住房":
+			total += BEDS[tiers[i]] + worker_bonus(i)
 	return total
 
 
-func pop_limit():
-	return capacity("住房")
-
-
-func store_limit():
-	return capacity("仓库")
-
-
-func capacity_error(excluded = -1, returns = {}):
-	if kinds.size() > capacity("住房", excluded):
+func housing_error(excluded = -1):
+	if kinds.size() > pop_limit(excluded):
 		return "变更后床位不足，先增建或升级住房。"
-	var cap = capacity("仓库", excluded)
-	for k in stock:
-		if k != "灵力" and stock[k] + returns.get(k, 0) > cap:
-			return "变更后%s超出仓容，先消耗物资或扩仓。" % k
 	return ""
 
 
 func describe(b, tier = 0, bonus = 0):
 	match b:
-		"仓库":
-			return "每种物资上限 +%d" % (STORE[tier] + bonus)
 		"住房":
 			return "人口上限 +%d" % (BEDS[tier] + bonus)
 		"招妖幡":
@@ -255,7 +239,7 @@ func build(i, b):
 	var old_tier = tiers[i]
 	buildings[i] = b
 	tiers[i] = 0
-	var error = capacity_error()
+	var error = housing_error()
 	if error:
 		buildings[i] = old
 		tiers[i] = old_tier
@@ -309,7 +293,7 @@ func demolition_preview(i):
 		var count = floori(invested[i][key] * 0.5)
 		if count > 0:
 			refund[key] = count
-	return {"error": capacity_error(i, refund), "refund": refund}
+	return {"error": housing_error(i), "refund": refund}
 
 
 func demolish(i):
@@ -346,12 +330,12 @@ func move_unit(id, target):
 		message = "这里只是空地，先建一座建筑。"
 		return
 	var other = slots[target] if target >= 0 else -1
-	# 先按换位后的总容量检查，避免交换相同加成时误判或丢失物资。
+	# 按换位后的总床位检查，避免交换相同加成时误判。
 	if source >= 0:
 		slots[source] = other
 	if target >= 0:
 		slots[target] = id
-	var error = capacity_error()
+	var error = housing_error()
 	if error:
 		if source >= 0:
 			slots[source] = id
@@ -454,7 +438,7 @@ func end_turn():
 		return false
 	var result = simulate()
 	if not result.possible:
-		message = "全村暂无产出，未推进回合。请检查派驻、原料、仓容和生产目标。"
+		message = "全村暂无产出，未推进回合。请检查派驻、原料和生产目标。"
 		if result.emergency and not hand:
 			message = "请召回一只小妖，留在手牌中应急采集%s。" % result.emergency
 		return false

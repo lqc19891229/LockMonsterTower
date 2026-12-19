@@ -57,13 +57,14 @@ func test_board():
 	check(1 in g.hand and 0 in g.hand and 2 not in g.hand, "replace")
 	g.move_unit(0, 1)
 	g.end_turn()
-	check(g.stock["木材"] == 8 and g.stock["野果"] == 3, "independent caps and orchard")
+	check(g.stock["木材"] == 8 and g.stock["野果"] == 3, "lumber and orchard")
 	g.stock["熟食"] = 10
+	g.production.targets["熟食"] = 10
 	g.move_unit(2, 13)
 	g.move_unit(0, -1)
 	var count = g.turns
 	g.end_turn()
-	check(g.turns == count and g.stock["野果"] == 3, "full inventory preserves input")
+	check(g.turns == count and g.stock["野果"] == 3, "reached target preserves input")
 	g.stock["灵力"] = 100
 	g.move_unit(0, 18)
 	g.move_unit(1, 19)
@@ -72,20 +73,18 @@ func test_board():
 	g.move_unit(0, -1)
 	g.move_unit(2, -1)
 	g.stock["木材"] = 10
-	check(g.build(9, "仓库") and g.store_limit() == 20, "passive warehouse")
+	check(not g.build(9, "仓库") and g.stock["木材"] == 10, "retired building unavailable")
+	check(g.build(9, "住房") and g.pop_limit() == 8, "passive housing")
 	check(not g.upgrade(9) and g.stock["木材"] == 7, "stone required, wood retained")
 	g.stock["石材"] = 6
-	check(g.upgrade(9) and g.store_limit() == 30, "upgrade warehouse")
+	check(g.upgrade(9) and g.pop_limit() == 10, "upgrade housing")
 	g.add_unit(5)
-	g.move_unit(4, 9)
-	check(g.store_limit() == 35, "squirrel bonus")
-	g.stock["木材"] = 35
+	g.move_unit(4, 1)
+	check(g.worker_bonus(1) == 1 and g.specialty(5) == "果园 · 野果 +1", "squirrel orchard bonus")
+	g.stock["木材"] = 350
 	g.move_unit(4, -1)
-	check(g.slots[9] == 4 and g.stock["木材"] == 35, "protect stock on recall")
-	check(not g.build(9, "招妖幡") and g.tiers[9] == 1, "protect on rebuild")
-	check(g.upgrade(9) and g.store_limit() == 55 and not g.upgrade(9), "max level")
-	g.move_unit(4, -1)
-	check(g.store_limit() == 50 and 4 in g.hand, "recall after expansion")
+	check(4 in g.hand and g.stock["木材"] == 350, "recall with large stocks")
+	check(g.upgrade(9) and g.pop_limit() == 12 and not g.upgrade(9), "max level")
 	g.production.edible["粮食"] = false
 	g.move_unit(1, 2)
 	g.end_turn()
@@ -141,7 +140,7 @@ func test_recruit():
 	g.upgrade(10)
 	g.move_unit(1, -1)
 	check(g.pop_limit() == 10 and 1 in g.hand, "recall after upgrade")
-	check(not g.build(10, "仓库") and g.buildings[10] == "住房", "keep enough housing")
+	check(not g.build(10, "招妖幡") and g.buildings[10] == "住房", "keep enough housing")
 
 
 func run():
@@ -158,7 +157,7 @@ func run():
 	ui.click(ui.tile(9).get_center())
 	ui.queue_redraw()
 	await process_frame
-	check(ui.choices == ["仓库", "住房", "招妖幡"], "village build menu")
+	check(ui.choices == ["住房", "招妖幡"], "village build menu")
 	ui.click(ui.choice_rect(ui.choices.find("招妖幡")).get_center())
 	check(ui.game.buildings[9] == "招妖幡", "build via board")
 	ui.click(ui.card(ui.game.hand.find(1)).get_center())

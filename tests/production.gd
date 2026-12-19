@@ -68,13 +68,13 @@ func test_offerings():
 	p.reserve["熟食"] = 0
 	p.reserve["野果"] = 0
 	p.targets["贡品"] = 5
-	check(not g.simulate().possible, "target protects ingredients")
+	check(g.simulate().details[18].amount == 6, "whole tribute batch crosses target")
 	p.targets["贡品"] = 0
 	p.reserve["贡品"] = 6
 	check(g.simulate().details[19].status == "保留贡品", "protect tribute from altar")
 	p.reserve["贡品"] = 0
 	p.targets["灵力"] = 2
-	check(g.simulate().stock["贡品"] == 6 and g.simulate().stock["灵力"] == 0, "target includes specialty")
+	check(g.simulate().stock["贡品"] == 5 and g.simulate().stock["灵力"] == 3, "specialty crosses target")
 
 
 func test_materials():
@@ -153,12 +153,13 @@ func test_village_turn():
 	check(g.simulate().stock["贡品"] == 1, "retained smaller recipe")
 	g.production.edible["粮食"] = false
 	g.stock["贡品"] = 10
+	g.production.targets["贡品"] = 10
 	g.stock["粮食"] = 4
 	g.move_unit(1, 18)
 	g.end_turn()
-	check(g.stock["贡品"] == 9 and g.stock["粮食"] == 4, "full tribute bin, no retroactive crafting")
+	check(g.stock["贡品"] == 9 and g.stock["粮食"] == 4, "tribute at target, no retroactive crafting")
 	g.end_turn()
-	check(g.stock["贡品"] == 9 and g.stock["粮食"] == 0, "use room on next turn")
+	check(g.stock["贡品"] == 9 and g.stock["粮食"] == 0, "resume below target")
 	g = Fixture.village()
 	g.stock["木材"] = 6
 	check(g.build(20, "贡品坊"), "second tribute hall")
@@ -252,52 +253,58 @@ func test_fallback():
 	check(g.turns == 1 and g.stock == result.stock, "preview and execution match")
 
 
-func test_caps():
+func test_targets():
 	var g = Fixture.village()
 	var p = g.production
-	g.add_unit(6)
-	g.move_unit(4, 13)
-
-	g.stock["熟食"] = 5
-	g.stock["野果"] = 6
-	g.end_turn()
-	check(
-		g.stock["熟食"] == 5 and g.stock["野果"] == 6 and g.turns == 0,
-		"cannot split batch including specialty"
-	)
-	g.stock["熟食"] = 4
-	p.targets["熟食"] = 9
-	check(g.simulate().details[13].status == "超出目标", "full batch exceeds target")
-	p.targets["熟食"] = 10
-	p.plans[13].limit = 4
-	check(g.simulate().details[13].status == "已达目标", "lower local limit")
-	p.plans[13].limit = 0
-	g.end_turn()
-	check(g.stock["熟食"] == 5 and g.stock["野果"] == 3, "exact fit before five meals")
-	p.targets["熟食"] = 0
-	g.stock["熟食"] = 10
-
-	check(g.simulate().details[13].status == "仓库已满", "full warehouse")
 	g.move_unit(0, 0)
-	p.targets["木材"] = 4
-	g.end_turn()
-	check(g.stock["木材"] == 3, "gathering up to four then fire")
+	g.move_unit(1, 2)
+	g.move_unit(2, 13)
+	g.stock["木材"] = 99
+	g.stock["粮食"] = 20
+	g.stock["熟食"] = 16
+	var before = g.stock.duplicate()
+	var first = g.simulate()
+	check(first.stock["木材"] == 101 and first.stock["粮食"] == 21, "gather above old caps")
+	check(first.details[13].amount == 6 and first.delta["熟食"] == 2, "16 plus 6 minus 4")
+	check(g.stock == before and g.end_turn() and g.stock == first.stock, "uncapped forecast")
+	for turn in 30:
+		check(g.end_turn() and g.stock["熟食"] == 20 + 2 * turn, "continuous cooking")
 
-	g.move_unit(4, -1)
+	g.stock["熟食"] = 18
+	p.targets["熟食"] = 20
+	p.plans[13].limit = 30
+	check(g.end_turn() and g.stock["熟食"] == 20, "18 plus 6 minus 4")
+	check(g.simulate().details[13].status == "已达目标", "global target stops next batch")
+	check(g.end_turn() and g.stock["熟食"] == 16, "upkeep while kitchen idle")
+	check(g.end_turn() and g.stock["熟食"] == 18, "resume under target")
+	p.plans[13].limit = 17
+	check(g.simulate().details[13].status == "已达目标", "lower local target")
+	p.targets["熟食"] = 0
+	check(g.simulate().details[13].status == "已达目标", "local only")
+	p.plans[13].limit = 0
+	check(g.simulate().details[13].amount == 6, "both targets disabled")
+
+	check(g.build(14, "厨房"), "second kitchen")
+	g.move_unit(3, 14)
+	p.targets["熟食"] = 20
+	var result = g.simulate()
+	check(result.details[13].amount == 6 and result.details[14].status == "已达目标", "shared target")
+	check(result.stock["粮食"] == g.stock["粮食"] + 1, "skipped batch spends nothing")
+	g = Fixture.village()
 	g.move_unit(0, 19)
 	g.stock["贡品"] = 1
-	p.targets["灵力"] = 1
-	check(not g.simulate().possible, "altar obeys spirit cap")
-	p.targets["灵力"] = 0
-	check(g.simulate().possible, "unlimited")
+	g.production.targets["灵力"] = 1
+	check(g.simulate().stock["灵力"] == 2, "full offering")
+	g.stock["灵力"] = 2
+	check(not g.simulate().possible and g.stock["贡品"] == 1, "above spirit target")
+	g.production.targets["灵力"] = 0
+	check(g.simulate().possible, "unlimited spirit")
 
 
 func test_swap():
 	var g = Fixture.village()
 	var p = g.production
 	g.build(14, "厨房")
-	g.stock["木材"] = 3
-	g.build(9, "仓库")
 
 	p.pin(13, "烤山果")
 	p.pin(14, "烤山果")
@@ -418,8 +425,6 @@ func test_meal_policy():
 	g.move_unit(1, -1)
 	g.stock["熟食"] = 3
 	check(g.simulate().details[18].key == "美食贡品", "at threshold")
-	g.stock["木材"] = 6
-	check(g.build(8, "仓库"), "expand capacity")
 	g.stock["木材"] = 5
 	p.targets["熟食"] = 20
 	g.stock["熟食"] = 20
@@ -513,10 +518,8 @@ func test_panel():
 	check(ui.dialog == "production" and ui.plot == 2, "field access")
 	ui.dismiss()
 	g.stock["木材"] = 10
-	g.build(9, "仓库")
-	ui.click(ui.tile(9).get_center())
-	ui.click(ui.choice_rect(ui.choices.find("保留量与目标")).get_center())
-	check(ui.dialog == "inventory", "warehouse access")
+	ui.click(ui.STOCK_BAR.get_center())
+	check(ui.dialog == "inventory", "stock bar access without building")
 	await redraw(ui)
 	press(ui, ["upkeep"])
 	await redraw(ui)
@@ -531,7 +534,7 @@ func test_panel():
 	check(p.stop_below == {"粮食": 5, "木材": 0}, "threshold buttons")
 	await redraw(ui)
 	press(ui, ["inventory"])
-	check(ui.dialog == "inventory", "back to warehouse")
+	check(ui.dialog == "inventory", "back to inventory")
 	ui.dismiss()
 	ui.click(ui.row_summary(1).get_center())
 	check(ui.dialog == "upkeep", "village shortcut")
@@ -560,7 +563,7 @@ func run():
 	test_offerings()
 	test_materials()
 	test_fallback()
-	test_caps()
+	test_targets()
 	test_swap()
 	await test_panel()
 	print("Production checks: %d, failures: %d" % [assertions, failures])

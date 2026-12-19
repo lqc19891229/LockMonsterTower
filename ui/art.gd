@@ -185,10 +185,7 @@ func hut(x, y, row, building):
 	line(x - 32, y - 5, x, y - 26, accent, 3)
 	line(x, y - 26, x + 32, y - 5, accent, 3)
 	line(x - 25, y + 23, x + 25, y + 23, "88634c", 4)
-	if building == "仓库":
-		for j in [-1, 0, 1]:
-			box(Rect2(x + 15 * j - 7, y + 2, 14, 18), "d9a35f", 1, "643f29", 2)
-	elif building != "住房":
+	if building != "住房":
 		var recipe = Village.Recipes.BUILDINGS[building][0]
 		symbol(x, y - 7, Village.Recipes.BOOK[recipe].product)
 

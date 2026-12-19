@@ -84,8 +84,15 @@ func meal_count(stock, cost):
 	return count
 
 
+# 目标只决定是否开工。各建筑使用轮到自己时的库存，最后一批完整入库。
+func at_target(stock, product, local_limit = 0):
+	var count = stock[product]
+	return ((targets[product] > 0 and count >= targets[product])
+		or (local_limit > 0 and count >= local_limit))
+
+
 # 纯计算。只以传入的临时库存为准，试算失败不会预扣任何材料。
-func inspect_batch(stock, key, tier, bonus, cap, limit, mouths):
+func inspect_batch(stock, key, tier, bonus, limit, mouths):
 	var r = Recipes.BOOK[key]
 	var product = r.product
 	var cost = Recipes.inputs(key, tier)
@@ -96,22 +103,8 @@ func inspect_batch(stock, key, tier, bonus, cap, limit, mouths):
 	var amount = Recipes.amount(key, tier, bonus)
 	if cost:
 		amount = maxi(1, amount - penalty)
-	var target = targets[product]
-	if limit > 0 and (target == 0 or limit < target):
-		target = limit
-	var room = amount
-	if target > 0:
-		room = mini(room, target - stock[product])
-		if room <= 0:
-			return {"reason": "已达目标"}
-		if cost and room < amount:
-			return {"reason": "超出目标"}
-	if product != "灵力":
-		room = mini(room, cap - stock[product])
-		if room <= 0:
-			return {"reason": "仓库已满"}
-		if cost and room < amount:
-			return {"reason": "仓容不足"}
+	if at_target(stock, product, limit):
+		return {"reason": "已达目标"}
 	for k in cost:
 		if stock[k] < cost[k]:
 			return {"reason": "缺%d%s" % [cost[k] - stock[k], k]}
@@ -121,18 +114,18 @@ func inspect_batch(stock, key, tier, bonus, cap, limit, mouths):
 		var available = meal_count(stock, {})
 		if meal_count(stock, cost) < mini(available, mouths):
 			return {"reason": "优先留饭"}
-	return {"reason": "", "amount": room, "cost": cost}
+	return {"reason": "", "amount": amount, "cost": cost}
 
 
 func apply_batch(stock, key, batch):
-	# 直接扣除本批次在检查仓容、保留量时用过的原料。
+	# 直接扣除本批次在检查保留量时用过的原料。
 	for k in batch.cost:
 		stock[k] -= batch.cost[k]
 	stock[Recipes.BOOK[key].product] += batch.amount
 
 
 # 每个生产建筑每次只做一批。为面板同时计算所有路线的阻塞原因。
-func plan_step(stock, i, tier, bonus, cap, staffed, mouths):
+func plan_step(stock, i, tier, bonus, staffed, mouths):
 	var plan = plans[i]
 	var step = {"key": "", "amount": 0, "status": "", "reasons": {}}
 	if plan.paused:
@@ -141,7 +134,7 @@ func plan_step(stock, i, tier, bonus, cap, staffed, mouths):
 		step.status = "待入驻"
 	var reason = ""
 	for key in plan.order:
-		var batch = inspect_batch(stock, key, tier, bonus, cap, plan.limit, mouths)
+		var batch = inspect_batch(stock, key, tier, bonus, plan.limit, mouths)
 		var blocked = batch.reason
 		if key in plan.disabled:
 			blocked = "已禁用"
@@ -197,10 +190,9 @@ func upkeep(game, stock, possible):
 	return result
 
 
-# 一次全村试算。先应用村落提供的仓容，再按资源流向结算，同阶段按格号排序。
+# 一次全村试算。按资源流向结算，同阶段按格号排序。
 func simulate(game):
 	var stock = game.stock.duplicate()
-	var cap = game.store_limit()
 	var fired = []
 	var details = {}
 	var yields = []
@@ -220,14 +212,14 @@ func simulate(game):
 
 	var emergency = emergency_resource(game)
 	var gathered = false
-	if emergency and game.hand and (not targets[emergency] or stock[emergency] < targets[emergency]):
+	if emergency and game.hand and not at_target(stock, emergency):
 		stock[emergency] += 1
 		yields[0][emergency] = 1
 		gathered = true
 
 	for i in producers + altars:
 		var bonus = game.worker_bonus(i) + game.site_bonus(i)
-		var step = plan_step(stock, i, game.tiers[i], bonus, cap, game.slots[i] >= 0, game.kinds.size())
+		var step = plan_step(stock, i, game.tiers[i], bonus, game.slots[i] >= 0, game.kinds.size())
 		step.extra = ""
 		details[i] = step
 		if not step.key:
@@ -237,9 +229,9 @@ func simulate(game):
 		var product = Recipes.BOOK[step.key].product
 		var output = yields[game.row_of(i)]
 		output[product] = output.get(product, 0) + step.amount
-		# 仅主产物实际入库后才有副产物。副产物满仓或达标时不阻塞主产物。
+		# 仅主产物实际入库后才有副产物。副产物达标时不阻塞主产物。
 		var extra = game.extra_product(i)
-		if extra and stock[extra] < cap and (not targets[extra] or stock[extra] < targets[extra]):
+		if extra and not at_target(stock, extra):
 			stock[extra] += 1
 			output[extra] = output.get(extra, 0) + 1
 			step.extra = extra

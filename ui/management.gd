@@ -20,8 +20,6 @@ func layout(g, i):
 	if b == "招妖幡":
 		buttons["招募"] = Rect2(278, footer + 121, 144, 49)
 		buttons["美酒招募"] = Rect2(434, footer + 121, 166, 49)
-	elif b == "仓库":
-		buttons["保留量与目标"] = Rect2(278, footer + 121, 222, 49)
 	elif b in Recipes.BUILDINGS:
 		buttons["生产配方"] = Rect2(278, footer + 121, 196, 49)
 	if g.tiers[i] < g.UPGRADE_COST.size():
@@ -51,8 +49,6 @@ func hint(g, i):
 	match b:
 		"住房":
 			return "建成即生效。兔子精入驻可再增加 1 个床位。"
-		"仓库":
-			return "建成即生效。松鼠妖入驻可为每种物资再增加 5 仓容。"
 		"招妖幡":
 			return "粮食和野果可以混用。额外支付 %d 酒水，候选全部为进阶小妖。" % g.WINE
 	if i < g.MOUNTAIN_SIZE:
@@ -128,7 +124,7 @@ func draw(ui):
 		elif action == "拆除":
 			fill = "794638" if hover else "4d3734"
 			ink = WARN
-		elif action in ["生产配方", "保留量与目标", "招募", "美酒招募"]:
+		elif action in ["生产配方", "招募", "美酒招募"]:
 			ink = JADE
 		ui.box(rect, fill, 9, "52716b" if action != "拆除" else "96604a")
 		ui.mid(rect.position.x, rect.get_center().y, rect.size.x, label, 19, ink)
