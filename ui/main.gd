@@ -6,7 +6,8 @@ const HAND = Rect2(32, 748, 1536, 138)
 const SEAL = Rect2(1232, 523, 310, 55)
 const END_TURN = Rect2(1232, 591, 310, 70)
 const STOCK_BAR = Rect2(280, 6, 1095, 94)
-const RESET = Rect2(1418, 65, 119, 32)
+const DRILL = Rect2(1380, 65, 91, 32)
+const RESET = Rect2(1479, 65, 91, 32)
 const CONFIRM = Rect2(810, 479, 154, 52)
 const CANCEL = Rect2(636, 479, 154, 52)
 const BACK = Rect2(681, 587, 238, 47)
@@ -15,6 +16,7 @@ const PAGE_LEFT = Rect2(1300, 692, 64, 48)
 const PAGE_RIGHT = Rect2(1465, 692, 64, 48)
 const PAGE_SIZE = 8
 const INVENTORY = Rect2(36, 65, 226, 32)
+var arena = preload("res://ui/battle_panel.gd").new()
 var watch = preload("res://ui/alert_panel.gd").new()
 var management = preload("res://ui/management.gd").new()
 var panel = preload("res://ui/production_panel.gd").new()
@@ -43,6 +45,8 @@ func _ready():
 
 
 func _process(delta):
+	if dialog == "battle" and arena.update(delta):
+		queue_redraw()
 	if flash > 0.0:
 		flash = maxf(0, flash - delta)
 		queue_redraw()
@@ -119,6 +123,9 @@ func unit_at(p):
 
 
 func _input(event):
+	if dialog == "battle":
+		battle_input(event)
+		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		dismiss()
 	if event is InputEventMouseMotion:
@@ -147,6 +154,31 @@ func _input(event):
 				pressed = -1
 				dragging = false
 				queue_redraw()
+
+
+func battle_input(event):
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		dismiss()
+	if event is InputEventMouseMotion:
+		pointer = event.position
+		if pressed >= 0 and origin.distance_to(pointer) > 8:
+			dragging = true
+	if event is InputEventMouseButton:
+		pointer = event.position
+		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			arena.remove(pointer)
+			clear_selection()
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				origin = pointer
+				pressed = arena.unit_at(pointer)
+			else:
+				if dragging:
+					arena.drop(pressed, pointer)
+				elif origin.distance_to(pointer) < 9:
+					click(pointer)
+				clear_selection()
+	queue_redraw()
 
 
 func clear_selection():
@@ -225,6 +257,7 @@ func finish_recruit(i, kind, priority, wine):
 
 
 func restart_game():
+	arena.battle = null
 	game = Village.new()
 	flash = 0
 	page = 0
@@ -239,6 +272,9 @@ func finish_month():
 
 
 func click(p):
+	if dialog == "battle":
+		arena.click(self, p)
+		return
 	if dialog == "alert":
 		watch.click(self, p)
 		return
@@ -301,6 +337,10 @@ func click(p):
 	if game.locked():
 		if not game.finished() and SEAL.has_point(p):
 			spend({"灵力": Village.COSTS[game.level]}, game.unseal)
+		return
+	if DRILL.has_point(p):
+		arena.open(game.kinds)
+		show_panel("battle")
 		return
 	if watch.BADGE.has_point(p):
 		show_panel("alert")
@@ -400,6 +440,9 @@ func draw_calendar(cal):
 
 
 func _draw():
+	if dialog == "battle":
+		arena.draw(self)
+		return
 	var preview = game.simulate()
 	season_index = preview.calendar.season
 	draw_rect(Rect2(0, 0, 1600, 900), Color(SEASON_BG[season_index]))
@@ -426,8 +469,11 @@ func _draw():
 	var waiting = "  ·  等候 %d" % game.waiting.size() if game.waiting else ""
 	mid(1380, 46, 194, "人口 %d / %d" % [pop, beds] + waiting, 17, GOLD if pop >= beds else PAPER)
 	mid(1380, 20, 194, "第 %d 回合" % (game.turns + int(not game.locked())), 18, MUTE)
+	if not game.locked():
+		box(DRILL, "64523b" if hovered(DRILL) else "433c31", 10, GOLD)
+		mid(DRILL.position.x, 81, DRILL.size.x, "演武场", 17, GOLD, true)
 	box(RESET, "426059" if hovered(RESET) else "1e4042", 10, "62817a")
-	mid(RESET.position.x, 81, 119, "重新开始", 16)
+	mid(RESET.position.x, 81, RESET.size.x, "重新开始", 16)
 	for row in Village.ROWS.size():
 		draw_row(row, preview)
 	draw_seals(preview)
