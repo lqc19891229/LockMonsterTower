@@ -51,9 +51,10 @@ func draw(ui):
 func inventory(ui):
 	var g = ui.game
 	var prod = g.production
+	var simulation = g.simulate()
 	ui.txt(257, 116, 650, "全村仓库  /  生产管理", 31, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
-	ui.txt(257, 156, 1090, "保留量保护自动生产的原料。全村目标限制所有建筑及基础行动的产出，设为 0 表示不限。", 19, MUTE)
-	for col in [["物资", 257], ["库存 / 仓容", 407], ["可加工", 585], ["最低保留量", 798], ["全村生产目标", 1135]]:
+	ui.txt(257, 156, 1090, "保留量保护自动生产的原料。全村目标限制所有建筑的产出，设为 0 表示不限。", 19, MUTE)
+	for col in [["物资", 257], ["库存 / 仓容", 407], ["预计结余", 565], ["最低保留量", 798], ["全村生产目标", 1135]]:
 		ui.txt(col[1], 193, 195, col[0], 17, GOLD)
 	for j in g.RESOURCES.size():
 		var key = g.RESOURCES[j]
@@ -69,18 +70,11 @@ func inventory(ui):
 			18,
 			CREAM
 		)
-		ui.mid(567, y, 87, maxi(0, g.stock[key] - prod.reserve[key]), 20, JADE)
+		ui.mid(567, y, 87, simulation.stock[key], 20, JADE)
 		stepper(ui, 712, y, prod.reserve[key], "reserve", key)
 		stepper(ui, 1060, y, prod.targets[key], "target", key)
-	ui.txt(257, 620, 1050, "区域基础行动  ·  先于建筑执行，关闭后只结算在岗建筑", 19, GOLD)
-	for row in g.ROWS.size():
-		button(
-			ui,
-			Rect2(254 + row * 278, 653, 250, 49),
-			g.ROWS[row][0] + "   /   " + ("开启" if prod.basic[row] else "关闭"),
-			["basic", row],
-			prod.basic[row]
-		)
+	ui.txt(257, 663, 1090, "全村净变化    " + simulation.label, 19, JADE)
+	ui.txt(257, 701, 1090, "先采集，再加工，最后由贡品坊制作贡品、祭坛供奉。同一阶段按格子从左向右结算。", 17, MUTE)
 
 
 func workshop(ui):
@@ -89,7 +83,7 @@ func workshop(ui):
 	var row = i / g.COLS
 	var prod = g.production
 	var plan = prod.plans[i]
-	var simulation = g.simulate(row)
+	var simulation = g.simulate()
 	var step = simulation.details[i]
 	var bonus = g.worker_bonus(i)
 	var b = g.buildings[i]
@@ -122,18 +116,9 @@ func workshop(ui):
 	button(ui, Rect2(924, 111, 186, 51), "恢复生产" if plan.paused else "暂停生产", ["pause"], plan.paused)
 	button(ui, Rect2(1126, 111, 214, 51), "移动建筑", ["move"])
 	ui.box(Rect2(248, 195, 1104, 60), DARK, 10)
-	var base = []
-	for key in Recipes.BASIC[row]:
-		base.append(Recipes.label(key))
-	ui.txt(270, 225, 468, "区域基础    " + "  ·  ".join(base), 18, MUTE)
-	button(
-		ui,
-		Rect2(734, 204, 111, 42),
-		"已开启" if prod.basic[row] else "已关闭",
-		["basic", row],
-		prod.basic[row]
-	)
-	ui.txt(878, 225, 451, "本次基础    " + simulation.base, 18, JADE)
+	var product = Recipes.BOOK[plan.order[0]].product
+	ui.txt(270, 225, 510, "全村库存  ·  %s    %d → %d" % [product, g.stock[product], simulation.stock[product]], 19, JADE)
+	ui.txt(800, 225, 520, "后山  →  工坊  →  贡品坊  →  祭坛", 18, MUTE)
 	ui.txt(255, 276, 1068, "从上往下选第一条可用配方，每次只做一批。点「指定」只做这一条，再点恢复自动。", 18, CREAM)
 	for j in plan.order.size():
 		var key = plan.order[j]
@@ -169,7 +154,6 @@ func workshop(ui):
 			button(ui, Rect2(1110, y - 20, 102, 40), "上移", ["shift", key, -1])
 		if j + 1 < plan.order.size():
 			button(ui, Rect2(1225, y - 20, 102, 40), "下移", ["shift", key, 1])
-	var product = Recipes.BOOK[plan.order[0]].product
 	ui.txt(256, 646, 235, "本建筑目标 · " + product, 19, GOLD)
 	stepper(ui, 469, 646, plan.limit, "limit", product)
 	ui.txt(754, 646, 325, "参照全村库存，0 为不限", 16, MUTE)
@@ -183,7 +167,7 @@ func workshop(ui):
 		20,
 		GOLD
 	)
-	ui.txt(650, 699, 675, "全行预览    " + simulation.label, 20, JADE)
+	ui.txt(650, 699, 675, "全村净变化    " + simulation.label, 20, JADE)
 
 
 func click(ui, p):
@@ -206,8 +190,6 @@ func execute(ui, action):
 			ui.manage(i)
 		"move":
 			ui.start_move(i)
-		"basic":
-			prod.basic[action[1]] = not prod.basic[action[1]]
 		"enable":
 			prod.toggle(i, action[1])
 		"pin":

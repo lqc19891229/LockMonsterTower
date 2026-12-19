@@ -135,6 +135,13 @@ func symbol(x, y, resource):
 			line(x - 8, y - 12, x + 8, y - 12, "e85746", 5)
 			poly(x, y, [-7, 3, 0, -4, 7, 3, 0, 10], "ffcc73")
 			dot(x, y + 3, 3, "b54a37")
+		"贡品":
+			box(Rect2(x - 12, y - 5, 24, 17), "b74e36", 3, "ec975a")
+			box(Rect2(x - 14, y - 9, 28, 7), "ed7954", 2)
+			line(x, y - 9, x, y + 11, "ffda8c", 4)
+			for side in [-1, 1]:
+				poly(x, y, [0, -8, side * 6, -15, side * 11, -11, side * 9, -7], "ffd689")
+			dot(x, y - 9, 3, "ffe8a6")
 		"灵力":
 			poly(x, y, [0, -17, 11, 0, 6, 12, 0, 15, -9, 10, -11, 1], "5ccfc7")
 			poly(x, y, [0, -13, 5, 2, -1, 9, -5, 3], "e7fff0")
@@ -157,7 +164,7 @@ func hut(x, y, row, building):
 		mid(x - 14, y - 2, 32, "妖", 20, PAPER, true)
 		dot(x - 19, y - 28, 4, GOLD)
 		return
-	if building == "田地":
+	if building == "稻田":
 		poly(x, y, [-32, 12, 0, -4, 32, 12, 0, 26], "a66b40")
 		for j in [-1, 0, 1]:
 			wheat(x + j * 15, y - 5 + abs(j) * 6)

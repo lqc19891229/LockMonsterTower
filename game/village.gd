@@ -8,9 +8,14 @@ const WINE = 2
 const BASE_CAP = 10
 const BASE_POP = 6
 const FOOD = 5
-const RESOURCES = ["木材", "石材", "野果", "粮食", "灵草", "熟食", "酒水", "灵力"]
-const ROWS = [["后山", "采集"], ["村落", "耕种"], ["工坊", "加工"], ["灵境", "供奉"]]
-const OPTIONS = [["伐木场", "果园", "采石场", "采药棚"], ["田地", "仓库", "住房", "招妖幡"], ["厨房", "酿酒坊"], ["祭坛"]]
+const RESOURCES = ["木材", "石材", "野果", "粮食", "灵草", "熟食", "酒水", "贡品", "灵力"]
+const ROWS = [["后山", "采集"], ["村落", "保障"], ["工坊", "加工"], ["灵境", "供奉"]]
+const OPTIONS = [
+	["伐木场", "果园", "稻田", "采石场", "采药棚"],
+	["仓库", "住房", "招妖幡"],
+	["厨房", "酿酒坊"],
+	["贡品坊", "祭坛"]
+]
 const Recipes = preload("res://data/recipes.gd")
 const Production = preload("res://game/production.gd")
 const STORE = [10, 20, 40]
@@ -21,10 +26,10 @@ const COSTS = [10, 15, 20, 25, 30]
 const VOICE = ["塔底传来微弱的鼾声……", "小的们，本王醒啦！", "看见了！是咱们的村子。", "再加把劲，锁链松了。", "只剩最后一层了！", "哈哈哈，本王回来了！"]
 const YAO = ["野猪妖", "兔子精", "狸猫妖", "狐狸精", "黑熊精", "松鼠妖", "小鼠精", "白蛇精"]
 const FUR = ["bd795b", "f5e4ce", "bb7f49", "ec7945", "765347", "d4914c", "93abb8", "85cca0"]
-const JOB = ["伐木场", "田地", "酿酒坊", "祭坛", "采石场", "果园", "厨房", "采药棚"]
+const JOB = ["伐木场", "稻田", "酿酒坊", "祭坛", "采石场", "果园", "厨房", "采药棚"]
 const HELPERS = {"仓库": 5, "住房": 1, "招妖幡": 3}
 const BONUS = {"仓库": 5, "住房": 1, "招妖幡": 1}
-const OPENING = {0: "伐木场", 1: "果园", 5: "田地", 10: "厨房", 15: "祭坛"}
+const OPENING = {0: "伐木场", 1: "果园", 2: "稻田", 10: "厨房", 15: "贡品坊", 16: "祭坛"}
 
 var stock = {}
 var buildings = []
@@ -40,8 +45,7 @@ var waiting = []
 var candidates = []
 var level = 0
 var turns = 0
-var message = "派小妖去果园，狐狸精去祭坛。点后山采集，再点灵境供奉。"
-var last_row = -1
+var message = "兔子精去稻田，派两只小妖进贡品坊和祭坛。点「结束回合」让全村开工。"
 var active = []
 var production
 
@@ -123,7 +127,7 @@ func describe(b, tier = 0, bonus = 0):
 			return "人口上限 +%d" % (BEDS[tier] + bonus)
 		"招妖幡":
 			return "%d 食物 · %d 选 1" % [FOOD, PICKS[tier] + bonus]
-	return Recipes.label(Recipes.BUILDINGS[b][0], tier, bonus)
+	return Recipes.label(Recipes.available(b, tier)[0], tier, bonus)
 
 
 func move_building(source, target):
@@ -142,7 +146,7 @@ func move_building(source, target):
 		var other = items[target]
 		items[target] = items[source]
 		items[source] = other
-	last_row = -1
+	active.clear()
 	message = "已调整建筑顺序，小妖、等级和生产设置一起移动。"
 	return true
 
@@ -170,8 +174,7 @@ func pay_materials(cost):
 func build(i, b):
 	if won() or i < 0 or i >= slots.size() or b not in OPTIONS[i / COLS]:
 		return false
-	# 灵境只有祭坛，允许原址重建。其他区域改建时必须选择不同建筑。
-	if buildings[i] == b and OPTIONS[i / COLS].size() > 1:
+	if buildings[i] == b:
 		return false
 	var cost = build_cost(b)
 	if not pay_materials(cost):
@@ -190,7 +193,7 @@ func build(i, b):
 		return false
 	invested[i] = cost
 	production.plans[i] = Production.new_plan(b)
-	last_row = -1
+	active.clear()
 	message = ("已改建为%s。" if old else "已建%s。") % b
 	if slots[i] >= 0:
 		message += "%s 已留在岗位。" % YAO[kinds[slots[i]]]
@@ -211,6 +214,12 @@ func upgrade(i):
 	for key in cost:
 		invested[i][key] = invested[i].get(key, 0) + cost[key]
 	tiers[i] += 1
+	if buildings[i] in Recipes.BUILDINGS:
+		var plan = production.plans[i]
+		# 新解锁的供奉排在前面，旧配方的相对优先级、指定和暂停状态保持不变。
+		for key in Recipes.available(buildings[i], tiers[i]):
+			if key not in plan.order:
+				plan.order.push_front(key)
 	message = "%s已升至 %d 级。" % [buildings[i], tiers[i] + 1]
 	if buildings[i] in HELPERS:
 		message += describe(buildings[i], tiers[i], worker_bonus(i))
@@ -249,7 +258,7 @@ func demolish(i):
 	slots[i] = -1
 	invested[i] = {}
 	production.plans[i] = {}
-	last_row = -1
+	active.clear()
 	return true
 
 
@@ -362,34 +371,38 @@ func recruit(i, kind, fruit_first = false, with_wine = false):
 	return true
 
 
-func simulate(row):
-	return production.simulate(self, row)
+func simulate():
+	return production.simulate(self)
 
 
-func act(row):
+func end_turn():
 	if won():
-		return
-	var result = simulate(row)
+		return false
+	var result = simulate()
 	if not result.possible:
-		message = result.label + "，本次未消耗行动。"
-		return
+		message = "全村暂无产出，未推进回合。请检查派驻、原料、仓容和生产目标。"
+		if result.emergency and not hand:
+			message = "请召回一只小妖，留在手牌中应急采集%s。" % result.emergency
+		return false
 	stock = result.stock
 	active = result.active
-	last_row = row
 	turns += 1
-	message = "%s  ·  %s    |    %d 座建筑开工" % [ROWS[row][1], result.label, active.size()]
+	message = "第 %d 回合  ·  %d 座开工  |  %s" % [turns, active.size(), result.label]
+	if result.gathered:
+		message += "  ·  手牌小妖应急采集%s" % result.emergency
+	return true
 
 
 func unseal():
 	if won():
 		return
 	if stock["灵力"] < COSTS[level]:
-		message = "还差 %d 灵力。在祭坛直接供奉野果、粮食、灵草、熟食或酒水。" % (COSTS[level] - stock["灵力"])
+		message = "还差 %d 灵力。贡品坊制作贡品，祭坛消耗贡品获得灵力。" % (COSTS[level] - stock["灵力"])
 		return
 	stock["灵力"] -= COSTS[level]
 	level += 1
 	if won():
-		message = "五层封印尽解！共行动 %d 次，大王回家了。" % turns
+		message = "五层封印尽解！共用 %d 回合，大王回家了。" % turns
 	else:
 		waiting.append(visitors.pop_back())
 		message = "解开「%s」！" % SEALS[level - 1]

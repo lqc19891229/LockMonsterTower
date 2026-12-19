@@ -1,8 +1,10 @@
 extends "res://ui/art.gd"
 
 const HAND = Rect2(32, 718, 1536, 156)
-const SEAL = Rect2(1232, 547, 310, 66)
-const RESET = Rect2(1446, 36, 119, 47)
+const SEAL = Rect2(1232, 487, 310, 55)
+const END_TURN = Rect2(1232, 555, 310, 70)
+const STOCK_BAR = Rect2(280, 6, 1095, 94)
+const RESET = Rect2(1418, 36, 119, 47)
 const CONFIRM = Rect2(810, 479, 154, 52)
 const CANCEL = Rect2(636, 479, 154, 52)
 const BACK = Rect2(681, 587, 238, 47)
@@ -43,7 +45,7 @@ func _process(delta):
 		queue_redraw()
 
 
-func row_button(row):
+func row_summary(row):
 	return Rect2(32, 135 + row * 130, 182, 118)
 
 
@@ -172,7 +174,7 @@ func pick(index):
 	var action = choices[index]
 	match dialog:
 		"build":
-			if game.buildings[plot] == action and choices.size() > 1:
+			if game.buildings[plot] == action:
 				return
 			spend(game.build_cost(action), game.build.bind(plot, action))
 			return
@@ -266,19 +268,16 @@ func click(p):
 		return
 	if game.won():
 		return
-	if INVENTORY.has_point(p) or Rect2(298, 7, 890, 92).has_point(p):
+	if INVENTORY.has_point(p) or STOCK_BAR.has_point(p):
 		show_panel("inventory")
 		return
 	if SEAL.has_point(p):
 		spend({"灵力": Village.COSTS[game.level]}, game.unseal)
 		return
-	for row in Village.ROWS.size():
-		if row_button(row).has_point(p):
-			var before = game.turns
-			game.act(row)
-			flash = 0.65 if before != game.turns else 0.0
-			selected = -1
-			return
+	if END_TURN.has_point(p):
+		flash = 0.65 if game.end_turn() else 0.0
+		clear_selection()
+		return
 	if game.hand.size() > PAGE_SIZE and (PAGE_LEFT.has_point(p) or PAGE_RIGHT.has_point(p)):
 		page += -1 if PAGE_LEFT.has_point(p) else 1
 		page = clampi(page, 0, (game.hand.size() - 1) / PAGE_SIZE)
@@ -287,13 +286,8 @@ func click(p):
 	for i in game.slots.size():
 		var r = tile(i)
 		if r.has_point(p):
-			var row = i / Village.COLS
 			if not game.buildings[i]:
-				if Village.OPTIONS[row].size() == 1:
-					var b = Village.OPTIONS[row][0]
-					spend(game.build_cost(b), game.build.bind(i, b))
-				else:
-					open_build(i)
+				open_build(i)
 			elif selected >= 0 and selected != game.slots[i]:
 				drop(selected, p)
 			elif p.y >= r.position.y + 76 or game.slots[i] < 0:
@@ -322,29 +316,34 @@ func _draw():
 	line(0, 105, 1600, 105, "44615a")
 	txt(35, 35, 275, "大王，等我！", 37, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
 	box(INVENTORY, "43655a" if hovered(INVENTORY) else "244b49", 7, "537a6a")
-	mid(36, 81, 226, "全村仓库  ·  保留与目标  ›", 16, PAPER)
+	mid(36, 81, 226, "全村仓库  ·  预计净变化  ›", 16, PAPER)
+	var preview = game.simulate()
 	var limit = game.store_limit()
 	for k in Village.RESOURCES.size():
 		var key = Village.RESOURCES[k]
-		var x = 298 + (k % 4) * 225
-		var y = 29 + (k / 4) * 48
+		var x = 280 + (k % 5) * 220
+		var y = 29 + (k / 5) * 48
 		var capped = key != "灵力"
 		var full = capped and game.stock[key] >= limit
-		box(Rect2(x, y - 21, 215, 42), "102c30", 10, GOLD if full else "385753")
-		symbol(x + 25, y, key)
-		txt(x + 50, y, 48, key, 19, MUTE)
+		box(Rect2(x, y - 21, 212, 42), "102c30", 10, GOLD if full else "385753")
+		symbol(x + 22, y, key)
+		txt(x + 44, y, 44, key, 18, MUTE)
 		var value = str(game.stock[key]) + ("/%d" % limit if capped else "")
-		txt(x + 101, y, 98, value, 21, GOLD if full else PAPER, HORIZONTAL_ALIGNMENT_RIGHT, true)
+		txt(x + 88, y, 64, value, 20, GOLD if full else PAPER, HORIZONTAL_ALIGNMENT_RIGHT, true)
+		var change = preview.delta[key]
+		if change and not game.won():
+			var tint = "90e0bc" if change > 0 else "ffb187"
+			mid(x + 156, y, 52, "%+d" % change, 17, tint)
 	var pop = game.kinds.size()
 	var beds = game.pop_limit()
-	mid(1205, 34, 217, "人口  %d / %d" % [pop, beds], 22, GOLD if pop >= beds else PAPER, true)
 	var waiting = "  ·  等候 %d" % game.waiting.size() if game.waiting else ""
-	mid(1205, 72, 217, "行动 %d 次" % game.turns + waiting, 17, MUTE)
+	mid(1160, 77, 212, "人口 %d / %d" % [pop, beds] + waiting, 20, GOLD if pop >= beds else PAPER)
+	mid(1380, 20, 194, "第 %d 回合" % (game.turns + int(not game.won())), 18, MUTE)
 	box(RESET, "426059" if hovered(RESET) else "1e4042", 10, "62817a")
 	mid(RESET.position.x, 59, 119, "重新开始", 18)
 	for row in Village.ROWS.size():
-		draw_row(row)
-	draw_seals()
+		draw_row(row, preview)
+	draw_seals(preview)
 	draw_hand()
 	if dragging:
 		portrait(pointer.x, pointer.y, game.kinds[pressed], 34)
@@ -376,32 +375,40 @@ func _draw():
 		mid(810, 505, 154, "重新开始", 20, INK)
 
 
-func draw_row(row):
+func draw_row(row, preview):
 	var data = Village.ROWS[row]
-	var r = row_button(row)
+	var r = row_summary(row)
 	var y = r.position.y
 	var tone = TONES[row]
-	var preview = game.simulate(row)
-	box(r, tone if hovered(r) else "274744", 13, tone, 2)
-	var ink = INK if hovered(r) else PAPER
-	mid(34, y + 23, 178, data[0] + " · " + data[1], 24, ink, true)
-	if preview.delta.size() <= 2:
-		mid(40, y + 61, 166, preview.label, 17, ink)
+	box(r, "183539", 13, "355652")
+	box(Rect2(32, y + 14, 4, 90), tone, 2)
+	mid(34, y + 24, 178, data[0] + " · " + data[1], 23, tone, true)
+	var lines = []
+	if row == 1:
+		lines = ["床位  %d / %d" % [game.kinds.size(), game.pop_limit()], "每种仓容  %d" % game.store_limit()]
 	else:
-		var lines = ceili(preview.delta.size() / 2.0)
-		for j in lines:
-			var items = preview.delta.slice(j * 2, j * 2 + 2)
-			mid(40, y + 61 + (j - (lines - 1) * 0.5) * 19, 166, "  ".join(items), 16, ink)
-	mid(
-		40, y + 101, 166, "点击开工  ›" if preview.possible else "暂不可用", 16, INK if hovered(r) else tone
-	)
+		var produced = []
+		for k in preview.outputs[row]:
+			produced.append("%s +%d" % [k, preview.outputs[row][k]])
+		for j in range(0, produced.size(), 2):
+			lines.append("  ".join(produced.slice(j, j + 2)))
+		if row == 0 and preview.emergency:
+			lines.append("应急采集" if preview.gathered else ("需要手牌小妖" if not game.hand else "已达目标"))
+		if not lines:
+			lines.append("暂无产出")
+	var center = 75
+	if row != 1 and preview.outputs[row] and lines.size() < 3:
+		mid(40, y + 52, 166, "本行产出", 15, MUTE)
+		center = 87
+	for j in lines.size():
+		mid(40, y + center + (j - (lines.size() - 1) * 0.5) * 23, 166, lines[j], 17, MUTE)
 	var first_plot = true
 	for col in Village.COLS:
 		var i = row * Village.COLS + col
 		var t = tile(i)
 		var x = t.position.x
 		var id = game.slots[i]
-		var glow = game.last_row == row and flash > 0 and col in game.active
+		var glow = flash > 0 and i in game.active
 		var movable = moving >= 0 and moving / Village.COLS == row
 		var focus = (
 			(hovered(t) and (moving < 0 or movable))
@@ -415,25 +422,9 @@ func draw_row(row):
 				mid(x, y + 58, 185, "移到这里", 19, GOLD)
 			elif focus or first_plot:
 				mid(x, y + 32, 185, "＋", 26, GOLD if focus else "76968b")
-				mid(x, y + 64, 185, ["建设采集点", "建设村落", "厨房 / 酿酒坊", "建祭坛"][row], 18, MUTE)
-				mid(
-					x,
-					y + 92,
-					185,
-					(
-						"%d 木材" % Village.BUILD_COST
-						+ (" + %d 石材" % Village.ALTAR_STONE if row == 3 else "")
-					),
-					16,
-					(
-						GOLD
-						if (
-							game.stock["木材"] >= Village.BUILD_COST
-							and (row != 3 or game.stock["石材"] >= Village.ALTAR_STONE)
-						)
-						else "87a299"
-					)
-				)
+				mid(x, y + 64, 185, ["建设采集点", "建设村落", "厨房 / 酿酒坊", "贡品坊 / 祭坛"][row], 18, MUTE)
+				var price = "%d 木材" % Village.BUILD_COST + (" 起" if row == 3 else "")
+				mid(x, y + 92, 185, price, 16, GOLD if game.stock["木材"] >= Village.BUILD_COST else MUTE)
 			else:
 				mid(x, y + 55, 185, "＋", 32, "597c73")
 				for j in 4:
@@ -482,43 +473,47 @@ func draw_row(row):
 		mid(x + 9, y + 94, 167, label + "  ›", 16, color)
 
 
-func draw_seals():
+func draw_seals(preview):
 	var x = 1210
 	var level = game.level
 	box(Rect2(x, 135, 354, 508), "1e4142", 16, "816f4d")
 	tower(x, 135, level)
-	mid(x, 391, 354, "锁妖塔   ·   %d / 5" % level, 26, GOLD, true)
+	mid(x, 381, 354, "锁妖塔   ·   %d / 5" % level, 24, GOLD, true)
 	for j in 5:
 		var dx = x + 28 + j * 62
 		var on = level == j
-		box(Rect2(dx, 421, 51, 36), GOLD if level > j else INK, 8, GOLD if on else "47635c")
-		mid(dx, 439, 51, Village.SEALS[j], 17, INK if level > j else PAPER if on else MUTE)
+		box(Rect2(dx, 401, 51, 32), GOLD if level > j else INK, 8, GOLD if on else "47635c")
+		mid(dx, 417, 51, Village.SEALS[j], 17, INK if level > j else PAPER if on else MUTE)
 	if game.won():
-		mid(x, 501, 354, "大王重获自由！", 30, GOLD, true)
+		mid(x, 459, 354, "大王重获自由！", 26, GOLD, true)
 		box(SEAL, GOLD)
-		mid(x, 580, 354, "再建一座村庄", 23, INK, true)
+		mid(x, SEAL.get_center().y, 354, "再建一座村庄", 23, INK, true)
 		return
 	var cost = Village.COSTS[level]
 	var got = game.stock["灵力"]
-	mid(x, 489, 354, "灵力   %d / %d" % [got, cost], 21)
-	box(Rect2(x + 24, 515, 306, 10), INK, 5)
+	mid(x, 452, 354, "灵力   %d / %d" % [got, cost], 20)
+	box(Rect2(x + 24, 469, 306, 8), INK, 4)
 	if got > 0:
-		box(Rect2(x + 24, 515, 306 * minf(float(got) / cost, 1), 10), "7cdbcb", 5)
+		box(Rect2(x + 24, 469, 306 * minf(float(got) / cost, 1), 8), "7cdbcb", 4)
 	var ready = got >= cost
-	box(SEAL, GOLD if ready else "315557", 12, PAPER if hovered(SEAL) else "52716b")
-	mid(x, 570, 354, "解开「%s」" % Village.SEALS[level], 22, INK if ready else MUTE, true)
-	mid(
-		x,
-		596,
-		354,
-		(
-			("新伙伴将在村口等候" if game.kinds.size() >= game.pop_limit() else "迎来一只新小妖")
-			if level < 4
-			else "迎大王回家"
-		),
-		15,
-		INK if ready else MUTE
-	)
+	box(SEAL, "69ceae" if ready else "315557", 10, PAPER if hovered(SEAL) else "52716b")
+	var label = "解开「%s」" % Village.SEALS[level]
+	if ready:
+		label += "  ·  " + ("大王回家" if level == 4 else ("伙伴等候" if game.kinds.size() >= game.pop_limit() else "迎来伙伴"))
+	mid(x, SEAL.get_center().y, 354, label, 20, INK if ready else MUTE, true)
+	var tint = INK if preview.possible else MUTE
+	box(END_TURN, (PAPER if hovered(END_TURN) else GOLD) if preview.possible else "294946", 12, GOLD)
+	mid(x, 577, 354, "结束回合", 25, tint, true)
+	var summary = "%d 座开工  ·  净变化  贡品 %+d  灵力 %+d" % [
+		preview.active.size(), preview.delta["贡品"], preview.delta["灵力"]
+	]
+	if not preview.possible:
+		summary = "暂无产出，请检查岗位与配方"
+		if preview.emergency and not game.hand:
+			summary = "召回一只小妖应急采集" + preview.emergency
+	elif preview.gathered:
+		summary = "%d 座开工  ·  应急采集%s +1" % [preview.active.size(), preview.emergency]
+	mid(x, 607, 354, summary, 16, tint)
 
 
 func draw_hand():
@@ -559,13 +554,13 @@ func draw_hand():
 		box(Rect2(x + 9, 815, 163, 34), INK, 8)
 		mid(x + 9, 832, 163, game.specialty(id), 17, tone)
 	if game.hand.size() > 0 and game.hand.size() <= 5:
-		txt(1198, 771, 343, "野果可直接供奉，熟食配酒灵力更高。", 18, PAPER)
-		txt(1198, 812, 343, "点建筑底栏管理配方、升级或拆除。", 17, MUTE)
+		txt(1198, 771, 343, "原料 → 贡品坊 → 祭坛 → 灵力", 18, PAPER)
+		txt(1198, 812, 343, "上方显示库存和本回合预计净变化。", 17, MUTE)
 
 
 func draw_dialog():
 	draw_rect(Rect2(0, 0, 1600, 900), Color("081a20d9"))
-	box(Rect2(288, 201, 1024, 459), "1c3c3d", 20, "967b50", 2)
+	box(Rect2(198, 201, 1204, 459), "1c3c3d", 20, "967b50", 2)
 	var b = game.buildings[plot]
 	var title = ""
 	var hint = ""
@@ -574,14 +569,9 @@ func draw_dialog():
 		title = Village.ROWS[row][0] + "   /   选择建筑"
 		if b:
 			title = "改建「%s」  /  选择新建筑" % b
-		var cost = game.build_cost(choices[0])
-		hint = "消耗 %d 木材" % cost["木材"]
-		if cost.has("石材"):
-			hint += " + %d 石材" % cost["石材"]
+		hint = "现有 %d 木材、%d 石材。" % [game.stock["木材"], game.stock["石材"]]
 		if b:
-			hint += "。保留住户，重置为一级和默认配方，原建筑不返还材料。"
-		else:
-			hint += "，现有 %d 木材。" % game.stock["木材"]
+			hint += "保留住户，重置为一级和默认配方，原建筑不返还材料。"
 	else:
 		title = "美酒招募   /   选择一位进阶小妖" if with_wine else "招妖幡   /   选择一位新伙伴"
 	mid(300, 250, 1000, title, 28, GOLD, true)
@@ -600,13 +590,19 @@ func draw_dialog():
 			name = Village.YAO[action]
 			label = game.specialty(action)
 		elif dialog == "build":
-			hut(x + 108, 350, row, action)
+			hut(x + 108, 338, row, action)
+			var cost = game.build_cost(action)
+			var price = "%d 木材" % cost["木材"]
+			if cost.has("石材"):
+				price += " + %d 石材" % cost["石材"]
+			mid(x, 379, 216, "建造  " + price, 16, GOLD)
 			name = action
 			label = game.describe(action)
-			if action in ["厨房", "酿酒坊"]:
-				label = "3 种配方 · " + ("熟食" if action == "厨房" else "酒水")
+			if action in ["厨房", "酿酒坊", "贡品坊"]:
+				var recipes = Village.Recipes.BUILDINGS[action]
+				label = "%d 种配方 · %s" % [recipes.size(), Village.Recipes.BOOK[recipes[0]].product]
 			if b == action:
-				label = "点击重建为一级" if choices.size() == 1 else "当前建筑"
+				label = "当前建筑"
 		mid(x + 8, 410, 200, name, 23, PAPER, true)
 		mid(x + 8, 448, 200, label, 17, MUTE)
 	if dialog == "recruit":

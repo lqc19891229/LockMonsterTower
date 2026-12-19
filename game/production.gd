@@ -4,8 +4,6 @@ const Recipes = preload("res://data/recipes.gd")
 # 一座建筑一种产品。0 表示不设生产目标，最低保留量默认为 0。
 var reserve = {}
 var targets = {}
-# 默认仅开启无消耗的基础行动，避免抢走加工和组合供奉的原料。
-var basic = [true, true, false, false]
 var plans = []
 
 
@@ -21,7 +19,7 @@ static func new_plan(b):
 	if b not in Recipes.BUILDINGS:
 		return {}
 	return {
-		"order": Recipes.BUILDINGS[b].duplicate(),
+		"order": Recipes.available(b, 0),
 		"disabled": [],
 		"fixed": "",
 		"paused": false,
@@ -135,47 +133,69 @@ func plan_step(stock, i, tier, bonus, cap, staffed):
 	return step
 
 
-func simulate(game, row):
+# 无对应生产建筑时，只允许一只手牌小妖应急采集，优先补足重建伐木场的木材。
+func emergency_resource(game):
+	if "伐木场" not in game.buildings and game.stock["木材"] < game.BUILD_COST:
+		return "木材"
+	if "果园" not in game.buildings and "稻田" not in game.buildings:
+		if game.stock["野果"] + game.stock["粮食"] < game.FOOD:
+			return "野果"
+	return ""
+
+
+# 一次全村试算。先应用村落提供的仓容，再按资源流向结算，同阶段按格号排序。
+func simulate(game):
 	var stock = game.stock.duplicate()
 	var cap = game.store_limit()
 	var fired = []
 	var details = {}
-	var base_log = []
-	var first_block = ""
-	if basic[row]:
-		for key in Recipes.BASIC[row]:
-			var batch = inspect_batch(stock, key, 0, 0, cap, 0)
-			if not batch.reason:
-				apply_batch(stock, key, batch)
-				base_log.append("%s +%d" % [Recipes.BOOK[key].product, batch.amount])
-			else:
-				first_block = batch.reason
-				base_log.append(batch.reason)
-	for col in game.COLS:
-		var i = row * game.COLS + col
+	var yields = []
+	for row in game.ROWS:
+		yields.append({})
+	# 棋盘行序已经是后山、村落、工坊、灵境。把所有祭坛移到队尾即可，
+	# 其余建筑及祭坛内部仍各自保持从左到右的顺序。
+	var producers = []
+	var altars = []
+	for i in plans.size():
 		if not plans[i]:
 			continue
+		if game.buildings[i] == "祭坛":
+			altars.append(i)
+		else:
+			producers.append(i)
+
+	var emergency = emergency_resource(game)
+	var gathered = false
+	if emergency and game.hand and (not targets[emergency] or stock[emergency] < targets[emergency]):
+		stock[emergency] += 1
+		yields[0][emergency] = 1
+		gathered = true
+
+	for i in producers + altars:
 		var step = plan_step(stock, i, game.tiers[i], game.worker_bonus(i), cap, game.slots[i] >= 0)
 		details[i] = step
-		if step.key:
-			apply_batch(stock, step.key, step)
-			fired.append(col)
-		elif not first_block:
-			first_block = step.status
-	var delta = []
+		if not step.key:
+			continue
+		apply_batch(stock, step.key, step)
+		fired.append(i)
+		var product = Recipes.BOOK[step.key].product
+		var output = yields[i / game.COLS]
+		output[product] = output.get(product, 0) + step.amount
+	var delta = {}
+	var terms = []
 	for key in stock:
 		var change = stock[key] - game.stock[key]
+		delta[key] = change
 		if change:
-			delta.append("%s %+d" % [key, change])
-	var label = "  ".join(delta)
-	if not label:
-		label = first_block if first_block else "基础行动已关"
+			terms.append("%s %+d" % [key, change])
 	return {
 		"stock": stock,
 		"active": fired,
-		"label": label,
+		"label": "  ".join(terms) if terms else "暂无产出",
 		"delta": delta,
-		"possible": not delta.is_empty(),
+		"possible": gathered or not fired.is_empty(),
 		"details": details,
-		"base": "  ".join(base_log) if basic[row] else "已关闭"
+		"outputs": yields,
+		"emergency": emergency,
+		"gathered": gathered
 	}

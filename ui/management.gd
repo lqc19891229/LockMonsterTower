@@ -35,6 +35,9 @@ func layout(g, i):
 
 func effect(g, b, key, tier, bonus):
 	if b in Recipes.BUILDINGS:
+		var required = Recipes.BOOK[key].get("tier", 0)
+		if tier < required:
+			return "%d 级解锁" % (required + 1)
 		return Recipes.label(key, tier, bonus)
 	var value = g.describe(b, tier, bonus)
 	if b == "招妖幡" and tier == 2:
@@ -87,7 +90,7 @@ func draw(ui):
 	ui.txt(297, top + 132, 170, "生产配方" if b in Recipes.BUILDINGS else "建筑功能", 18, ui.MUTE)
 	ui.txt(493, top + 132, 360, "上一级  ·  2 级" if full else "当前  ·  %d 级" % (left + 1), 18, ui.MUTE)
 	ui.txt(927, top + 132, 376, "当前  ·  已满级" if full else "升级后  ·  %d 级" % (right + 1), 18, JADE)
-	var keys = g.production.plans[i].get("order", [b])
+	var keys = Recipes.BUILDINGS.get(b, [b])
 	for j in keys.size():
 		var key = keys[j]
 		var y = top + 176 + j * 48
@@ -120,8 +123,6 @@ func draw(ui):
 		elif action == "拆除":
 			fill = "794638" if hover else "4d3734"
 			ink = WARN
-		elif action == "改建" and g.OPTIONS[row].size() == 1:
-			label = "原址重建"
 		elif action in ["生产配方", "保留量与目标", "招募", "美酒招募"]:
 			ink = JADE
 		ui.box(rect, fill, 9, "52716b" if action != "拆除" else "96604a")
